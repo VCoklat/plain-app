@@ -18,10 +18,11 @@ plugins {
     alias(libs.plugins.play.publisher)
 }
 
-// -PplainSideload=true builds an app that installs next to the official PlainApp.
-val plainSideload = providers.gradleProperty("plainSideload").orNull == "true"
-val plainApplicationId = "com.ismartcoding.plain" + if (plainSideload) ".hemat" else ""
+val plainApplicationId = "com.ismartcoding.plain"
 val plainDebugSuffix = ".debug"
+// -PplainSideload=true builds an app that installs next to the official PlainApp.
+val builtApplicationId = plainApplicationId +
+    if (providers.gradleProperty("plainSideload").orNull == "true") ".hemat" else ""
 val keystoreProperties = Properties()
 rootProject.file("keystore.properties").let {
     if (it.exists()) {
@@ -34,7 +35,7 @@ android {
         version = release(37) { minorApiLevel = 1 }
     }
     defaultConfig {
-        applicationId = plainApplicationId
+        applicationId = builtApplicationId
         minSdk = 28
         targetSdk = 37
         testInstrumentationRunner = providers.gradleProperty("testInstrumentationRunner")
@@ -283,7 +284,7 @@ val rustPackages = listOf("debug" to "dev", "release" to "release").associate { 
     buildType to packageRust
 }
 androidComponents.onVariants { variant ->
-    val expectedId = if (variant.buildType == "debug") plainApplicationId + plainDebugSuffix else plainApplicationId
+    val expectedId = if (variant.buildType == "debug") builtApplicationId + plainDebugSuffix else builtApplicationId
     check(variant.applicationId.get() == expectedId) {
         "${variant.name} must use the PlainApp application ID: $expectedId"
     }
