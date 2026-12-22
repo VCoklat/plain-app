@@ -10,3 +10,9 @@ internal actual fun readScreenMirrorFps(): Int = preferences().getInt("fps", 0)
 internal actual fun writeScreenMirrorFps(fps: Int) {
     preferences().edit().putInt("fps", fps).apply()
 }
+
+internal actual fun readScreenMirrorFlag(key: String): Boolean = preferences().getBoolean(key, false)
+
+internal actual fun writeScreenMirrorFlag(key: String, value: Boolean) {
+    preferences().edit().putBoolean(key, value).apply()
+}

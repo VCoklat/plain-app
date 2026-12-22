@@ -7,3 +7,9 @@ internal actual fun readScreenMirrorFps(): Int = NSUserDefaults.standardUserDefa
 internal actual fun writeScreenMirrorFps(fps: Int) {
     NSUserDefaults.standardUserDefaults.setInteger(fps.toLong(), "screen_mirror_fps")
 }
+
+internal actual fun readScreenMirrorFlag(key: String): Boolean = NSUserDefaults.standardUserDefaults.boolForKey("screen_mirror_$key")
+
+internal actual fun writeScreenMirrorFlag(key: String, value: Boolean) {
+    NSUserDefaults.standardUserDefaults.setBool(value, "screen_mirror_$key")
+}

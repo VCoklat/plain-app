@@ -7,6 +7,7 @@ import android.content.Context
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
+import android.os.SystemClock
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import com.ismartcoding.plain.features.screenmirror.ScreenMirrorMode
@@ -19,10 +20,17 @@ import com.ismartcoding.plain.lib.logcat.LogCat
 import com.ismartcoding.plain.services.ScreenMirrorService
 import com.ismartcoding.plain.models.ScreenMirrorVideoCodec
 import com.ismartcoding.plain.lib.screenmirror.ScreenMirrorCaptureSize
+import com.ismartcoding.plain.lib.screenmirror.ScreenMirrorAdapter
 import com.ismartcoding.plain.lib.screenmirror.ScreenMirrorProfile
 import com.ismartcoding.plain.lib.screenmirror.VideoPacket
 import com.ismartcoding.plain.platform.isRPlus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Owns MediaProjection + VirtualDisplay + the two encoders. Pushes H.264 NAL
@@ -34,10 +42,15 @@ class ScreenMirrorPipeline(
     private var quality: ScreenMirrorQuality,
     private val getIsPortrait: () -> Boolean = { true },
     private var manualFps: Int = 0,
+    private var superSaver: Boolean = false,
+    private var followMotion: Boolean = false,
 ) {
     companion object {
         private const val TAG = "MirrorPipeline"
         private const val VD_NAME = "PlainMirrorVD"
+        // Picture size while the screen keeps changing, when following motion.
+        private const val MOVING_SCALE_PERCENT = 75
+        private const val ADAPT_PERIOD_MS = 1_000L
     }
 
     /**
@@ -103,6 +116,9 @@ class ScreenMirrorPipeline(
     private var pendingConfigBroadcast: ByteArray? = null
 
     private val videoStream = VideoPacket.VideoStream()
+    private val adapter = ScreenMirrorAdapter()
+    private val adaptScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var adaptJob: Job? = null
 
     @Volatile
     private var audioFrameId: Int = 0
@@ -131,13 +147,41 @@ class ScreenMirrorPipeline(
     }
 
     private val profile: ScreenMirrorProfile
-        get() = ScreenMirrorProfile.of(quality.mode == ScreenMirrorMode.SMOOTH, manualFps)
+        get() = ScreenMirrorProfile.of(quality.mode == ScreenMirrorMode.SMOOTH, manualFps, superSaver)
 
-    val effectiveResolution: Int get() = profile.shortSide
+    val effectiveResolution: Int
+        get() {
+            val full = profile.shortSide
+            return if (synchronized(adapter) { adapter.moving }) full * MOVING_SCALE_PERCENT / 100 else full
+        }
+
+    private fun targetBitrate(): Int = (profile.bitrate * synchronized(adapter) { adapter.bitrateScale }).toInt()
 
     fun start() {
         val (w, h, dpi) = computeCaptureSize(effectiveResolution)
         startEncoders(w, h, dpi)
+        adaptJob?.cancel()
+        adaptJob = adaptScope.launch {
+            while (isActive) {
+                delay(ADAPT_PERIOD_MS)
+                adapt()
+            }
+        }
+    }
+
+    private fun adapt() {
+        val target = profile
+        var wasMoving = false
+        var isMoving = false
+        val changed = synchronized(adapter) {
+            wasMoving = adapter.moving
+            val result = adapter.tick(SystemClock.elapsedRealtime(), targetBitrate(), target.frameRate, followMotion)
+            isMoving = adapter.moving
+            result
+        }
+        if (!changed) return
+        if (wasMoving != isMoving) rebuildEncoderAndResize("screen moving=$isMoving")
+        else videoEncoder?.setBitrate(targetBitrate())
     }
 
     fun onOrientationChanged() {
@@ -156,6 +200,17 @@ class ScreenMirrorPipeline(
         if (manualFps == fps) return
         manualFps = fps
         rebuildEncoderAndResize("fps=$fps")
+    }
+
+    fun setSuperSaver(value: Boolean) {
+        if (superSaver == value) return
+        superSaver = value
+        rebuildEncoderAndResize("super saver=$value")
+        if (profile.saver) stopAudio() else if (virtualDisplay != null) startAudio()
+    }
+
+    fun setFollowMotion(value: Boolean) {
+        followMotion = value
     }
 
     private fun rebuildEncoderAndResize(reason: String) {
@@ -190,6 +245,10 @@ class ScreenMirrorPipeline(
     }
 
     fun requestKeyFrame() {
+        if (synchronized(adapter) { adapter.onKeyFrameRequest(SystemClock.elapsedRealtime()) }) {
+            LogCat.d("$TAG: viewer keeps losing frames, lowering the bitrate")
+            videoEncoder?.setBitrate(targetBitrate())
+        }
         videoEncoder?.requestKeyFrame()
         LogCat.d("$TAG: key frame requested by client")
     }
@@ -243,7 +302,7 @@ class ScreenMirrorPipeline(
         val video = MediaCodecVideoEncoder(
             width = w, height = h,
             frameRate = target.frameRate,
-            bitrateBps = target.bitrate,
+            bitrateBps = targetBitrate(),
             // Data Saver keeps the sparse key frames and idle repeats on every phone: both cost data.
             iFrameIntervalSec = if (target.saver) 10 else lowEndPolicy.iFrameIntervalSec,
             repeatPreviousFrameAfterUs = if (target.saver) 100_000L else lowEndPolicy.repeatPreviousFrameAfterUs,
@@ -256,6 +315,7 @@ class ScreenMirrorPipeline(
                 pendingConfigBroadcast = configBytes
             }
             it.onEncoded = onEncoded@{ nalu, isKey, pts ->
+                synchronized(adapter) { adapter.onFrame(nalu.size, isKey) }
                 if (isKey) {
                     cachedKeyFrame = nalu
                     if (pendingConfigBroadcast != null) {
@@ -274,11 +334,14 @@ class ScreenMirrorPipeline(
             }
             it.start()
         }
+        synchronized(adapter) { adapter.onEncoderStarted(SystemClock.elapsedRealtime()) }
         videoEncoder = video
         return video
     }
 
     fun stop() {
+        adaptJob?.cancel()
+        adaptJob = null
         try {
             virtualDisplay?.release()
         } catch (_: Exception) {

@@ -168,6 +168,15 @@ class MediaCodecVideoEncoder(
     fun getInputSurface(): Surface = inputSurface
         ?: error("encoder not started")
 
+    fun setBitrate(bps: Int) {
+        val b = Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bps) }
+        try {
+            codec?.setParameters(b)
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "setBitrate failed: ${e.message}")
+        }
+    }
+
     fun requestKeyFrame() {
         val b = Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }
         codec?.setParameters(b)

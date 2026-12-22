@@ -212,6 +212,10 @@
     <string name="mirror_fps_description">Fewer frames use less battery and data</string>
     <string name="mirror_fps_auto">Automatic</string>
     <string name="mirror_fps_input">Type 5 to 60, or leave empty for automatic</string>
+    <string name="mirror_super_saver">Super Data Saver</string>
+    <string name="mirror_super_saver_description">540p at about 1 Mbps. Text may look softer</string>
+    <string name="mirror_follow_motion">Smaller picture while the screen moves</string>
+    <string name="mirror_follow_motion_description">Less heat while scrolling or playing video; full size again when still</string>
     <string name="mirror_checking">Checking Shizuku…</string>
     <string name="mirror_unavailable">Shizuku unavailable</string>
     <string name="mirror_accessibility">Use accessibility</string>

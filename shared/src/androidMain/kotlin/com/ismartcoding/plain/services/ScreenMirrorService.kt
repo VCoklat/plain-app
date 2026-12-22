@@ -56,6 +56,8 @@ class ScreenMirrorService : LifecycleService() {
                 pipeline?.onOrientationChanged()
             }
         lifecycleScope.launch { ScreenMirrorSettings.fps.collect { pipeline?.setFps(it) } }
+        lifecycleScope.launch { ScreenMirrorSettings.superSaver.collect { pipeline?.setSuperSaver(it) } }
+        lifecycleScope.launch { ScreenMirrorSettings.followMotion.collect { pipeline?.setFollowMotion(it) } }
         lifecycleScope.launch {
             try {
                 Prefs.screenMirrorQuality.collect { pipeline?.setQuality(it) }
@@ -148,6 +150,8 @@ class ScreenMirrorService : LifecycleService() {
             quality = Prefs.screenMirrorQuality.value,
             getIsPortrait = { orientationState.isPortrait },
             manualFps = ScreenMirrorSettings.fps.value,
+            superSaver = ScreenMirrorSettings.superSaver.value,
+            followMotion = ScreenMirrorSettings.followMotion.value,
         )
         pipeline = p
         try {

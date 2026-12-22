@@ -95,6 +95,20 @@ private fun ScreenMirrorFpsCard() {
             value = if (fps == 0) automatic else "$fps fps",
             showMore = true,
         )
+        val superSaver = ScreenMirrorSettings.superSaver.collectAsStateValue()
+        PListItem(
+            modifier = Modifier.clickable { ScreenMirrorSettings.setSuperSaver(!superSaver) },
+            title = stringResource(Res.string.mirror_super_saver),
+            subtitle = stringResource(Res.string.mirror_super_saver_description),
+            action = { PSwitch(checked = superSaver, onCheckedChange = { ScreenMirrorSettings.setSuperSaver(it) }) },
+        )
+        val followMotion = ScreenMirrorSettings.followMotion.collectAsStateValue()
+        PListItem(
+            modifier = Modifier.clickable { ScreenMirrorSettings.setFollowMotion(!followMotion) },
+            title = stringResource(Res.string.mirror_follow_motion),
+            subtitle = stringResource(Res.string.mirror_follow_motion_description),
+            action = { PSwitch(checked = followMotion, onCheckedChange = { ScreenMirrorSettings.setFollowMotion(it) }) },
+        )
     }
     if (editing) TextFieldDialog(
         title = stringResource(Res.string.mirror_fps),
