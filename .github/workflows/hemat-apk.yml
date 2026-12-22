@@ -1,0 +1,73 @@
+name: Hemat APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'iosApp/**']
+  workflow_dispatch:
+
+concurrency:
+  group: hemat-apk
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      ORG_GRADLE_PROJECT_plainSideload: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      # Add KEYSTORE_B64, ANDROID_STORE_PASSWORD and ANDROID_KEY_PASSWORD (key alias "release")
+      # as repository secrets so that new versions install over old ones.
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > app/release.jks
+            echo "SIGNING_NOTE=Signed with the repository key: installs over the previous version." >> "$GITHUB_ENV"
+          else
+            STORE_PASSWORD=$(openssl rand -hex 24)
+            KEY_PASSWORD="$STORE_PASSWORD"
+            echo "::add-mask::$STORE_PASSWORD"
+            keytool -genkeypair -keystore app/release.jks -alias release -keyalg RSA -keysize 3072 \
+              -validity 10000 -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" -dname "CN=PlainApp Hemat CI"
+            echo "SIGNING_NOTE=Signed with a one-off key: uninstall the previous PlainApp Hemat before installing this one." >> "$GITHUB_ENV"
+          fi
+          echo "ANDROID_STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Build APKs
+        run: |
+          sed -i 's#>PlainApp<#>PlainApp Hemat<#' app/src/main/res/values/strings.xml shared/src/androidMain/res/values/strings.xml
+          chmod +x ./gradlew
+          bash build-apk.sh
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep versionName app/build.gradle.kts | awk -F '"' '{print $2}')
+          mv "PlainApp-$VERSION-64bit-Recommended.apk" "PlainApp-Hemat-$VERSION-arm64.apk"
+          mv "PlainApp-$VERSION-Old-32bit.apk" "PlainApp-Hemat-$VERSION-arm32.apk"
+          for apk in PlainApp-Hemat-*.apk; do
+            unzip -l "$apk" | grep -q assets/dexopt/baseline.prof || echo "::warning::$apk has no baseline profile"
+          done
+          sha256sum PlainApp-Hemat-*.apk > SHA256SUMS.txt
+          gh release create "hemat-v$VERSION-$GITHUB_RUN_NUMBER" PlainApp-Hemat-*.apk SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "PlainApp Hemat $VERSION (build $GITHUB_RUN_NUMBER)" \
+            --notes "$SIGNING_NOTE Installs next to the official PlainApp. Most phones need the arm64 file."

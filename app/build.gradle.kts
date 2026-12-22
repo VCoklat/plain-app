@@ -18,7 +18,9 @@ plugins {
     alias(libs.plugins.play.publisher)
 }
 
-val plainApplicationId = "com.ismartcoding.plain"
+// -PplainSideload=true builds an app that installs next to the official PlainApp.
+val plainSideload = providers.gradleProperty("plainSideload").orNull == "true"
+val plainApplicationId = "com.ismartcoding.plain" + if (plainSideload) ".hemat" else ""
 val plainDebugSuffix = ".debug"
 val keystoreProperties = Properties()
 rootProject.file("keystore.properties").let {

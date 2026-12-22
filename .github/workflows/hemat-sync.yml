@@ -1,0 +1,47 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: '23 19 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: hemat-sync
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Merge plainhub/plain-app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch https://github.com/plainhub/plain-app main
+          if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            echo "Already up to date."
+            exit 0
+          fi
+          git merge --no-commit --no-ff FETCH_HEAD || true
+          git rev-parse -q --verify MERGE_HEAD >/dev/null
+          # Keep this fork's workflows: the built-in token may not change workflow files.
+          rm -rf .github/workflows
+          git checkout HEAD -- .github/workflows
+          git add -A .github/workflows
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "::error::Upstream conflicts with this fork's changes. Merge by hand."
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
+          git commit -m "Merge plainhub/plain-app main"
+          git push origin HEAD:main
+          gh workflow run hemat-apk.yml --ref main
