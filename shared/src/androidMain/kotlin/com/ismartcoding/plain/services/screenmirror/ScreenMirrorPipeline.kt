@@ -19,6 +19,7 @@ import com.ismartcoding.plain.lib.logcat.LogCat
 import com.ismartcoding.plain.services.ScreenMirrorService
 import com.ismartcoding.plain.models.ScreenMirrorVideoCodec
 import com.ismartcoding.plain.lib.screenmirror.ScreenMirrorCaptureSize
+import com.ismartcoding.plain.lib.screenmirror.ScreenMirrorProfile
 import com.ismartcoding.plain.lib.screenmirror.VideoPacket
 import com.ismartcoding.plain.platform.isRPlus
 import kotlinx.coroutines.delay
@@ -32,6 +33,7 @@ class ScreenMirrorPipeline(
     private val projection: MediaProjection,
     private var quality: ScreenMirrorQuality,
     private val getIsPortrait: () -> Boolean = { true },
+    private var manualFps: Int = 0,
 ) {
     companion object {
         private const val TAG = "MirrorPipeline"
@@ -128,11 +130,10 @@ class ScreenMirrorPipeline(
         return getScreenMirrorVideoCodec()
     }
 
-    val effectiveResolution: Int
-        get() = when (quality.mode) {
-            ScreenMirrorMode.SMOOTH -> 720
-            ScreenMirrorMode.HD -> 1080
-        }
+    private val profile: ScreenMirrorProfile
+        get() = ScreenMirrorProfile.of(quality.mode == ScreenMirrorMode.SMOOTH, manualFps)
+
+    val effectiveResolution: Int get() = profile.shortSide
 
     fun start() {
         val (w, h, dpi) = computeCaptureSize(effectiveResolution)
@@ -147,6 +148,14 @@ class ScreenMirrorPipeline(
         if (this.quality == quality) return
         this.quality = quality
         rebuildEncoderAndResize("quality=${quality.mode}")
+        // Data Saver sends no sound until a viewer asks for it again.
+        if (profile.saver) stopAudio() else if (virtualDisplay != null) startAudio()
+    }
+
+    fun setFps(fps: Int) {
+        if (manualFps == fps) return
+        manualFps = fps
+        rebuildEncoderAndResize("fps=$fps")
     }
 
     private fun rebuildEncoderAndResize(reason: String) {
@@ -207,7 +216,15 @@ class ScreenMirrorPipeline(
         virtualDisplay = vd
         LogCat.d("$TAG: started ${w}x${h} dpi=$dpi")
 
-        startAudio()
+        if (!profile.saver) startAudio()
+    }
+
+    private fun stopAudio() {
+        try {
+            audioEncoder?.stop()
+        } catch (_: Exception) {
+        }
+        audioEncoder = null
     }
 
     fun startAudio() {
@@ -222,12 +239,14 @@ class ScreenMirrorPipeline(
     }
 
     private fun createVideoEncoder(w: Int, h: Int): MediaCodecVideoEncoder {
+        val target = profile
         val video = MediaCodecVideoEncoder(
             width = w, height = h,
-            frameRate = 60,
-            bitrateBps = computeStartBitrate(effectiveResolution),
-            iFrameIntervalSec = lowEndPolicy.iFrameIntervalSec,
-            repeatPreviousFrameAfterUs = lowEndPolicy.repeatPreviousFrameAfterUs,
+            frameRate = target.frameRate,
+            bitrateBps = target.bitrate,
+            // Data Saver keeps the sparse key frames and idle repeats on every phone: both cost data.
+            iFrameIntervalSec = if (target.saver) 10 else lowEndPolicy.iFrameIntervalSec,
+            repeatPreviousFrameAfterUs = if (target.saver) 100_000L else lowEndPolicy.repeatPreviousFrameAfterUs,
             latency = lowEndPolicy.latency,
         ).also {
             it.onCodecConfig = { configBytes ->
@@ -265,11 +284,7 @@ class ScreenMirrorPipeline(
         } catch (_: Exception) {
         }
         virtualDisplay = null
-        try {
-            audioEncoder?.stop()
-        } catch (_: Exception) {
-        }
-        audioEncoder = null
+        stopAudio()
         try {
             videoEncoder?.stop()
         } catch (_: Exception) {
@@ -297,16 +312,5 @@ class ScreenMirrorPipeline(
         )
         LogCat.d("$TAG: captureSize phys=${physW}x${physH} target=$shortTarget lowEnd=${lowEndPolicy.active} encMax=${maxW}x${maxH} align=${wAlign}x${hAlign} → ${w}x${h}")
         return Triple(w, h, context.resources.displayMetrics.densityDpi)
-    }
-
-    // Bitrate values from scrcpy defaults (SurfaceEncoder.java createFormat()).
-    // scrcpy default is 8 Mbps for 1080p, proven across Pixel/Xiaomi/Samsung.
-    // Higher bitrates (e.g. 24 Mbps) cause encoder/decoder frame drops and
-    // increased end-to-end latency without visible quality gain for screen
-    // content.
-    private fun computeStartBitrate(shortTarget: Int): Int = when {
-        shortTarget >= 1080 -> 8_000_000
-        shortTarget >= 720 -> 4_000_000
-        else -> 2_000_000
     }
 }

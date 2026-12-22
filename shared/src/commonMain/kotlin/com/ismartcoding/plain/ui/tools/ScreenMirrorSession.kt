@@ -101,6 +101,11 @@ internal class ScreenMirrorSession(
             $$"mutation($mode: ScreenMirrorMode!) { updateScreenMirrorQuality(mode: $mode) }",
             mapOf(variable("mode", value)), field = "updateScreenMirrorQuality",
         )))
+        if (value != mode && value == ScreenMirrorMode.SMOOTH) {
+            sound = false
+            audioReady = false
+            audioPackets.trySend(null)
+        }
         mode = value
     }
 

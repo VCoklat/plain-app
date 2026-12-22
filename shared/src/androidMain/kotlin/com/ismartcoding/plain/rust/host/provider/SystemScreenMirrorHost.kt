@@ -10,6 +10,7 @@ import com.ismartcoding.plain.appContext
 import com.ismartcoding.plain.mainActivity
 import com.ismartcoding.plain.startScreenMirror
 import com.ismartcoding.plain.requestScreenMirrorAudio
+import com.ismartcoding.plain.services.ScreenMirrorService
 import com.ismartcoding.plain.lib.JsonHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,7 +65,9 @@ internal object SystemScreenMirrorHost {
         "systemRequestScreenMirrorAudio" -> {
             check(isQPlus()) { "Screen audio requires Android 10" }
             val granted = Permission.RECORD_AUDIO.isGranted()
-            if (!granted) {
+            if (granted) {
+                ScreenMirrorService.instance?.getPipeline()?.startAudio()
+            } else {
                 withContext(Dispatchers.Main.immediate) { activity().requestScreenMirrorAudio() }
             }
             hostResult(granted)

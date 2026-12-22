@@ -1,5 +1,16 @@
 package com.ismartcoding.plain.ui.web
 
+import com.ismartcoding.plain.ui.components.TextFieldDialog
+import com.ismartcoding.plain.ui.base.VerticalSpace
+import com.ismartcoding.plain.platform.media.ScreenMirrorSettings
+import com.ismartcoding.plain.lib.screenmirror.ScreenMirrorProfile
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -64,7 +75,40 @@ internal fun HardwareSharingSettingsPage(navController: NavHostController) {
                     }
                 }
             }
+            if (Capability.SCREEN_MIRROR in capabilities) item { ScreenMirrorFpsCard() }
             item { BottomSpace(paddingValues) }
         }
     }
+}
+
+@Composable
+private fun ScreenMirrorFpsCard() {
+    val fps = ScreenMirrorSettings.fps.collectAsStateValue()
+    var editing by remember { mutableStateOf(false) }
+    val automatic = stringResource(Res.string.mirror_fps_auto)
+    VerticalSpace(dp = 16.dp)
+    PCard(modifier = Modifier.padding(horizontal = PlainTheme.PAGE_HORIZONTAL_MARGIN)) {
+        PListItem(
+            modifier = Modifier.clickable { editing = true },
+            title = stringResource(Res.string.mirror_fps),
+            subtitle = stringResource(Res.string.mirror_fps_description),
+            value = if (fps == 0) automatic else "$fps fps",
+            showMore = true,
+        )
+    }
+    if (editing) TextFieldDialog(
+        title = stringResource(Res.string.mirror_fps),
+        description = stringResource(Res.string.mirror_fps_input),
+        value = if (fps == 0) "" else fps.toString(),
+        placeholder = automatic,
+        allowEmpty = true,
+        validator = { text -> text.isBlank() || text.trim().toIntOrNull()?.let { it == 0 || it in ScreenMirrorProfile.MIN_FPS..ScreenMirrorProfile.MAX_FPS } == true },
+        validationErrorText = stringResource(Res.string.mirror_fps_input),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+        onDismissRequest = { editing = false },
+        onConfirm = {
+            ScreenMirrorSettings.setFps(it.trim().toIntOrNull() ?: 0)
+            editing = false
+        },
+    )
 }

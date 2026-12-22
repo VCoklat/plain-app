@@ -8,6 +8,8 @@ import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
 import androidx.compose.foundation.AndroidEmbeddedExternalSurface
+import androidx.compose.foundation.AndroidExternalSurface
+import androidx.compose.foundation.AndroidExternalSurfaceScope
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -15,6 +17,8 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import java.io.DataInputStream
+
+private const val DECODE_WAIT_US = 20_000L
 
 internal actual fun openVideoPipe(): VideoPipe = object : VideoPipe {
     private val sockets = ParcelFileDescriptor.createSocketPair()
@@ -33,11 +37,8 @@ internal actual fun openVideoPipe(): VideoPipe = object : VideoPipe {
 }
 
 @Composable
-internal actual fun VideoSurface(width: Dp, height: Dp, turns: Int, onSize: (Int, Int) -> Unit, play: suspend (VideoDecoder) -> Unit) {
-    AndroidEmbeddedExternalSurface(
-        modifier = Modifier.requiredSize(width, height).rotate(turns * 90f),
-        surfaceSize = IntSize(CAMERA_WIDTH, CAMERA_HEIGHT),
-    ) {
+internal actual fun VideoSurface(width: Dp, height: Dp, turns: Int, direct: Boolean, onSize: (Int, Int) -> Unit, play: suspend (VideoDecoder) -> Unit) {
+    val content: AndroidExternalSurfaceScope.() -> Unit = {
         onSurface { surface, _, _ ->
             var owned: MediaCodec? = null
             try {
@@ -60,9 +61,12 @@ internal actual fun VideoSurface(width: Dp, height: Dp, turns: Int, onSize: (Int
                     checkNotNull(codec.getInputBuffer(index)).put(bytes, 0, size)
                     codec.queueInputBuffer(index, 0, size, pts, 0)
                     pts += 33_333
-                    var rendered = false
+                    // Wait a moment for this frame, so it does not sit in the decoder until the next
+                    // one arrives, and show only the newest picture when several are ready.
+                    var latest = -1
+                    var timeoutUs = DECODE_WAIT_US
                     while (true) {
-                        val output = codec.dequeueOutputBuffer(info, 0)
+                        val output = codec.dequeueOutputBuffer(info, timeoutUs)
                         if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                             val format = codec.outputFormat
                             onSize(format.visibleDimension("left", "right", MediaFormat.KEY_WIDTH),
@@ -70,15 +74,27 @@ internal actual fun VideoSurface(width: Dp, height: Dp, turns: Int, onSize: (Int
                             continue
                         }
                         if (output < 0) break
-                        codec.releaseOutputBuffer(output, true)
-                        rendered = true
+                        if (latest >= 0) codec.releaseOutputBuffer(latest, false)
+                        latest = output
+                        timeoutUs = 0
                     }
-                    rendered
+                    if (latest >= 0) codec.releaseOutputBuffer(latest, true)
+                    latest >= 0
                 })
             } finally {
                 owned?.release()
             }
         }
+    }
+    val size = IntSize(CAMERA_WIDTH, CAMERA_HEIGHT)
+    if (direct) {
+        AndroidExternalSurface(modifier = Modifier.requiredSize(width, height), surfaceSize = size, onInit = content)
+    } else {
+        AndroidEmbeddedExternalSurface(
+            modifier = Modifier.requiredSize(width, height).rotate(turns * 90f),
+            surfaceSize = size,
+            onInit = content,
+        )
     }
 }
 

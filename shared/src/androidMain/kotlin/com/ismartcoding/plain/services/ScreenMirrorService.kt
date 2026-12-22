@@ -1,5 +1,6 @@
 package com.ismartcoding.plain.services
 
+import com.ismartcoding.plain.platform.media.ScreenMirrorSettings
 import com.ismartcoding.plain.rust.native.RustHostReports
 import com.ismartcoding.plain.lib.JsonHelper
 import com.ismartcoding.plain.models.ScreenMirrorState
@@ -54,6 +55,7 @@ class ScreenMirrorService : LifecycleService() {
                 PlainAccessibilityService.invalidateScreenSizeCache()
                 pipeline?.onOrientationChanged()
             }
+        lifecycleScope.launch { ScreenMirrorSettings.fps.collect { pipeline?.setFps(it) } }
         lifecycleScope.launch {
             try {
                 Prefs.screenMirrorQuality.collect { pipeline?.setQuality(it) }
@@ -145,6 +147,7 @@ class ScreenMirrorService : LifecycleService() {
             projection = mMediaProjection,
             quality = Prefs.screenMirrorQuality.value,
             getIsPortrait = { orientationState.isPortrait },
+            manualFps = ScreenMirrorSettings.fps.value,
         )
         pipeline = p
         try {

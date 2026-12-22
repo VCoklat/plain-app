@@ -43,8 +43,12 @@ class MediaCodecVideoEncoder(
         // class stays a simple inner class (Kotlin prohibits companion
         // objects in inner classes).
         private const val OVERLOAD_SAMPLE_FRAMES = 120
-        private const val OVERLOAD_MAX_PERIOD_NS = 22_000_000L // 22 ms → ~45 fps
-        private const val OVERLOAD_MAX_TIMEOUT_RATIO = 0.30f // ≥ 30 % timeouts
+        // Gaps this long mean the screen stood still, not that the encoder is slow.
+        private const val OVERLOAD_IDLE_GAP_NS = 80_000_000L
+        // Overloaded when a frame takes over 1.32 frame periods (22 ms at 60 fps).
+        private const val OVERLOAD_PERIOD_BUDGET_NS = 1_320_000_000L
+        // Output is returned as soon as it is ready; this only limits how often an idle loop wakes.
+        private const val DEQUEUE_TIMEOUT_US = 50_000L
 
         fun queryEncoderCaps(): EncoderVideoCaps? {
             return try {
@@ -66,29 +70,17 @@ class MediaCodecVideoEncoder(
     }
 
     /**
-     * Encoder overload detector. Accumulates the first sample of frame-period
-     * and dequeue-timeout samples, then reports a single one-time verdict
-     * via [MediaCodecVideoEncoder.onOverloaded].
-     *
-     * Designed so drainLoop() never needs to know how detection works —
-     * it just calls [recordTimeout] / [recordFramePeriod] every iteration.
+     * Encoder overload detector. Averages the gaps between the first frames that came out while the
+     * screen was moving, then reports once through [MediaCodecVideoEncoder.onOverloaded].
      */
     private inner class OverloadDetector {
 
         private var fired = false
         private var frames = 0
         private var totalPeriodNs = 0L
-        private var timeouts = 0
-        private var dequeues = 0
-
-        fun recordTimeout() {
-            timeouts++
-            dequeues++
-        }
 
         fun recordFramePeriod(periodNs: Long) {
-            dequeues++
-            if (fired) return
+            if (fired || periodNs >= OVERLOAD_IDLE_GAP_NS) return
             frames++
             totalPeriodNs += periodNs
             if (frames >= OVERLOAD_SAMPLE_FRAMES) evaluate()
@@ -97,13 +89,8 @@ class MediaCodecVideoEncoder(
         private fun evaluate() {
             fired = true
             val avgPeriodNs = totalPeriodNs / frames
-            val timeoutRatio = if (dequeues == 0) 0f else timeouts.toFloat() / dequeues.toFloat()
-            val overloaded = avgPeriodNs > OVERLOAD_MAX_PERIOD_NS || timeoutRatio > OVERLOAD_MAX_TIMEOUT_RATIO
-            Log.d(
-                TAG,
-                "overload-check: frames=$frames avgPeriod=${avgPeriodNs / 1_000_000}ms " +
-                    "timeoutRatio=${"%.2f".format(timeoutRatio)} overloaded=$overloaded"
-            )
+            val overloaded = avgPeriodNs > OVERLOAD_PERIOD_BUDGET_NS / frameRate
+            Log.d(TAG, "overload-check: frames=$frames avgPeriod=${avgPeriodNs / 1_000_000}ms overloaded=$overloaded")
             if (overloaded) scope.launch { onOverloaded?.invoke() }
         }
     }
@@ -157,7 +144,9 @@ class MediaCodecVideoEncoder(
         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
         setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
         setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
-        if (Build.VERSION.SDK_INT >= 29) setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, frameRate.toFloat())
+        // The same key as MediaFormat.KEY_MAX_FPS_TO_ENCODER (public since API 29), which surface
+        // encoders also honour on older releases. Without it the screen's own rate is encoded.
+        setFloat("max-fps-to-encoder", frameRate.toFloat())
         setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameIntervalSec)
         setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, repeatPreviousFrameAfterUs)
         setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
@@ -211,23 +200,19 @@ class MediaCodecVideoEncoder(
         var frameCount = 0L
         var keyFrameCount = 0L
         var lastFrameTime = System.nanoTime()
-        var dequeueTimeouts = 0
         var totalFrameSize = 0L
 
         while (currentCoroutineContext().isActive) {
             val c = codec ?: return
             val idx = try {
-                c.dequeueOutputBuffer(info, 10_000)
+                c.dequeueOutputBuffer(info, DEQUEUE_TIMEOUT_US)
             } catch (e: Exception) {
                 Log.e(TAG, "dequeue failed: ${e.message}")
                 return
             }
             try {
                 when {
-                    idx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                        dequeueTimeouts++
-                        overloadDetector.recordTimeout()
-                    }
+                    idx == MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                     idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         emitCodecConfig(c.outputFormat)
                     }
@@ -235,7 +220,6 @@ class MediaCodecVideoEncoder(
                         val now = System.nanoTime()
                         val sinceLast = now - lastFrameTime
                         lastFrameTime = now
-                        dequeueTimeouts = 0
                         overloadDetector.recordFramePeriod(sinceLast)
                         processOutputBuffer(c, idx, info, sinceLast).also {
                             if (it.encoded) {

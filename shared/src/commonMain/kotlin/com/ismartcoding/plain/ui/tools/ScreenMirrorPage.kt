@@ -129,6 +129,7 @@ internal fun ScreenMirrorPage(nav: NavHostController, remote: ContentSource.Remo
                     VideoPreview(
                         modifier = Modifier.background(MaterialTheme.colorScheme.surfaceContainer),
                         onError = failure,
+                        direct = true,
                         input = if (!ready) null else if (current.controlling) Modifier.mirrorTouches(current) else Modifier.clickable(onClick = control),
                     ) { decoder ->
                         current.play(remote.client.peerId, decoder) { ready = true }

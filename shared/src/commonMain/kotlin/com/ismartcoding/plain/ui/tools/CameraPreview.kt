@@ -28,7 +28,7 @@ internal fun interface VideoDecoder {
 }
 
 @Composable
-internal expect fun VideoSurface(width: Dp, height: Dp, turns: Int, onSize: (Int, Int) -> Unit, play: suspend (VideoDecoder) -> Unit)
+internal expect fun VideoSurface(width: Dp, height: Dp, turns: Int, direct: Boolean, onSize: (Int, Int) -> Unit, play: suspend (VideoDecoder) -> Unit)
 
 @Composable
 internal fun CameraPreview(peer: String, api: CameraApi, capture: CameraCapture, onReady: (String, CameraControls) -> Unit, onError: (Exception) -> Unit) {
@@ -57,6 +57,8 @@ internal fun VideoPreview(
     turns: Int = 0,
     onError: (Exception) -> Unit,
     input: Modifier? = null,
+    // Hand frames straight to the display (less GPU work), for pictures that are never rotated.
+    direct: Boolean = false,
     play: suspend (VideoDecoder) -> Unit,
 ) {
     val failed by rememberUpdatedState(onError)
@@ -65,7 +67,7 @@ internal fun VideoPreview(
         val portrait = turns % 2 != 0
         val width = minOf(if (portrait) maxHeight else maxWidth, (if (portrait) maxWidth else maxHeight) * ratio)
         val height = width / ratio
-        VideoSurface(width, height, turns, { w, h -> ratio = w.toFloat() / h }) { decoder ->
+        VideoSurface(width, height, turns, direct, { w, h -> ratio = w.toFloat() / h }) { decoder ->
             try {
                 play(decoder)
             } catch (e: CancellationException) {

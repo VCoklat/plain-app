@@ -207,7 +207,11 @@
     <string name="mirror_stop_control">Stop control</string>
     <string name="mirror_quality">Quality</string>
     <string name="mirror_hd">HD</string>
-    <string name="mirror_smooth">Smooth</string>
+    <string name="mirror_smooth">Data Saver</string>
+    <string name="mirror_fps">Screen sharing frame rate</string>
+    <string name="mirror_fps_description">Fewer frames use less battery and data</string>
+    <string name="mirror_fps_auto">Automatic</string>
+    <string name="mirror_fps_input">Type 5 to 60, or leave empty for automatic</string>
     <string name="mirror_checking">Checking Shizuku…</string>
     <string name="mirror_unavailable">Shizuku unavailable</string>
     <string name="mirror_accessibility">Use accessibility</string>

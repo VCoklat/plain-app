@@ -55,7 +55,7 @@ internal actual fun openVideoPipe(): VideoPipe = object : VideoPipe {
 }
 
 @Composable
-internal actual fun VideoSurface(width: Dp, height: Dp, turns: Int, onSize: (Int, Int) -> Unit, play: suspend (VideoDecoder) -> Unit) {
+internal actual fun VideoSurface(width: Dp, height: Dp, turns: Int, direct: Boolean, onSize: (Int, Int) -> Unit, play: suspend (VideoDecoder) -> Unit) {
     val view = remember { CameraView(CGRectMake(0.0, 0.0, 0.0, 0.0)) }
     UIKitView(
         modifier = if (turns % 2 == 0) Modifier.requiredSize(width, height) else Modifier.requiredSize(height, width),

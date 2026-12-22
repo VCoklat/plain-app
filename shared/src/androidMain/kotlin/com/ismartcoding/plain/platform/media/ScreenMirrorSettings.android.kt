@@ -1,0 +1,12 @@
+package com.ismartcoding.plain.platform.media
+
+import android.content.Context
+import com.ismartcoding.plain.appContext
+
+private fun preferences() = appContext.getSharedPreferences("screen_mirror", Context.MODE_PRIVATE)
+
+internal actual fun readScreenMirrorFps(): Int = preferences().getInt("fps", 0)
+
+internal actual fun writeScreenMirrorFps(fps: Int) {
+    preferences().edit().putInt("fps", fps).apply()
+}
