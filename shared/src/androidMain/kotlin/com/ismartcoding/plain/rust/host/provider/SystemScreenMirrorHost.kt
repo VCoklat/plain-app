@@ -10,7 +10,6 @@ import com.ismartcoding.plain.appContext
 import com.ismartcoding.plain.mainActivity
 import com.ismartcoding.plain.startScreenMirror
 import com.ismartcoding.plain.requestScreenMirrorAudio
-import com.ismartcoding.plain.services.ScreenMirrorService
 import com.ismartcoding.plain.lib.JsonHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
