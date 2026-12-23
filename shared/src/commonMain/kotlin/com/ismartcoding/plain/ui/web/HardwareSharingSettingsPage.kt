@@ -102,6 +102,13 @@ private fun ScreenMirrorFpsCard() {
             subtitle = stringResource(Res.string.mirror_super_saver_description),
             action = { PSwitch(checked = superSaver, onCheckedChange = { ScreenMirrorSettings.setSuperSaver(it) }) },
         )
+        val screenOff = ScreenMirrorSettings.screenOff.collectAsStateValue()
+        PListItem(
+            modifier = Modifier.clickable { ScreenMirrorSettings.setScreenOff(!screenOff) },
+            title = stringResource(Res.string.mirror_screen_off),
+            subtitle = stringResource(Res.string.mirror_screen_off_description),
+            action = { PSwitch(checked = screenOff, onCheckedChange = { ScreenMirrorSettings.setScreenOff(it) }) },
+        )
         val followMotion = ScreenMirrorSettings.followMotion.collectAsStateValue()
         PListItem(
             modifier = Modifier.clickable { ScreenMirrorSettings.setFollowMotion(!followMotion) },

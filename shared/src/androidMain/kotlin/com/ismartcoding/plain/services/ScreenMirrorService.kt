@@ -11,6 +11,7 @@ import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.PowerManager
 import androidx.core.app.ServiceCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
@@ -41,6 +42,9 @@ class ScreenMirrorService : LifecycleService() {
 
     private var pipeline: ScreenMirrorPipeline? = null
 
+    /** Held while the panel is off: a sleeping phone would stop the capture. */
+    private var screenOffLock: PowerManager.WakeLock? = null
+
     @Volatile
     private var running = false
 
@@ -58,6 +62,8 @@ class ScreenMirrorService : LifecycleService() {
         lifecycleScope.launch { ScreenMirrorSettings.fps.collect { pipeline?.setFps(it) } }
         lifecycleScope.launch { ScreenMirrorSettings.superSaver.collect { pipeline?.setSuperSaver(it) } }
         lifecycleScope.launch { ScreenMirrorSettings.followMotion.collect { pipeline?.setFollowMotion(it) } }
+        shizukuInput.onConnected = { applyScreenOff(ScreenMirrorSettings.screenOff.value) }
+        lifecycleScope.launch { ScreenMirrorSettings.screenOff.collect { applyScreenOff(it) } }
         lifecycleScope.launch {
             try {
                 Prefs.screenMirrorQuality.collect { pipeline?.setQuality(it) }
@@ -68,6 +74,24 @@ class ScreenMirrorService : LifecycleService() {
                 stop()
             }
         }
+    }
+
+    private fun applyScreenOff(off: Boolean) {
+        val applied = shizukuInput.setScreenOff(off)
+        if (off && applied) keepAwake() else releaseAwake()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun keepAwake() {
+        if (screenOffLock != null) return
+        screenOffLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "plain:mirror_screen_off")
+            .apply { acquire() }
+    }
+
+    private fun releaseAwake() {
+        screenOffLock?.let { if (it.isHeld) it.release() }
+        screenOffLock = null
     }
 
     private fun currentConfigurationIsPortrait(): Boolean {
@@ -172,6 +196,8 @@ class ScreenMirrorService : LifecycleService() {
     override fun onDestroy() {
         super.onDestroy()
         running = false
+        shizukuInput.setScreenOff(false)
+        releaseAwake()
         try {
             shizukuInput.close()
         } catch (error: RuntimeException) {

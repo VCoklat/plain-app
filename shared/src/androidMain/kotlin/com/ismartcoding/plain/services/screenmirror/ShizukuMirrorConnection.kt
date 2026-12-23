@@ -17,10 +17,14 @@ internal class ShizukuMirrorConnection {
     @Volatile private var binder: IBinder? = null
     private var closed = false
 
+    /** Called once the service is bound; binding is asynchronous. */
+    var onConnected: () -> Unit = {}
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
             if (closed) return
             binder = service
+            onConnected()
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
@@ -50,6 +54,18 @@ internal class ShizukuMirrorConnection {
 
     fun reset() {
         binder?.let { transact(it, IBinder.FIRST_CALL_TRANSACTION + 1) {} }
+    }
+
+    /** False when the service is not there or Android refused. */
+    fun setScreenOff(off: Boolean): Boolean {
+        val service = binder ?: return false
+        return try {
+            transact(service, IBinder.FIRST_CALL_TRANSACTION + 2) { writeInt(if (off) 1 else 0) }
+            true
+        } catch (e: Exception) {
+            LogCat.e("Could not switch the screen ${if (off) "off" else "on"}", e)
+            false
+        }
     }
 
     fun close() {

@@ -40,6 +40,14 @@ class ShizukuMirrorInput : Binder() {
         try { send(event) } finally { event.recycle() }
     }
 
+    private var screenOff = false
+
+    private fun setScreenOff(off: Boolean) {
+        if (off == screenOff) return
+        DisplayPower.set(on = !off)
+        screenOff = off
+    }
+
     @Synchronized
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
         when (code) {
@@ -50,7 +58,11 @@ class ShizukuMirrorInput : Binder() {
                 for (input in inputs) dispatch(input, width, height)
             }
             IBinder.FIRST_CALL_TRANSACTION + 1 -> touch.reset()
-            16777115 -> try { touch.reset() } finally { exitProcess(0) }
+            IBinder.FIRST_CALL_TRANSACTION + 2 -> setScreenOff(data.readInt() != 0)
+            16777115 -> try {
+                touch.reset()
+                setScreenOff(false)
+            } finally { exitProcess(0) }
             else -> return super.onTransact(code, data, reply, flags)
         }
         reply?.writeNoException()

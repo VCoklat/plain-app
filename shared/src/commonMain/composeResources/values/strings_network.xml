@@ -212,6 +212,8 @@
     <string name="mirror_fps_description">Fewer frames use less battery and data</string>
     <string name="mirror_fps_auto">Automatic</string>
     <string name="mirror_fps_input">Type 5 to 60, or leave empty for automatic</string>
+    <string name="mirror_screen_off">Turn screen off while sharing</string>
+    <string name="mirror_screen_off_description">Needs Shizuku. Press power twice to get the screen back</string>
     <string name="mirror_super_saver">Super Data Saver</string>
     <string name="mirror_super_saver_description">540p at about 1 Mbps. Text may look softer</string>
     <string name="mirror_follow_motion">Smaller picture while the screen moves</string>
