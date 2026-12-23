@@ -57,6 +57,17 @@ jobs:
           chmod +x ./gradlew
           bash build-apk.sh
 
+      # x86_64 runs natively in PC emulators (no ARM translation). A failure here must not
+      # hold back the phone APKs.
+      - name: Build x86_64 APK (PC emulators)
+        continue-on-error: true
+        run: |
+          ./gradlew assembleGithubRelease -PabiFilters=x86_64
+          VERSION=$(grep versionName app/build.gradle.kts | awk -F '"' '{print $2}')
+          apk=app/build/outputs/apk/github/release/app-github-release.apk
+          unzip -l "$apk" | grep -q "lib/x86_64/" || { echo "::warning::no lib/x86_64 in the APK"; exit 1; }
+          mv "$apk" "PlainApp-Hemat-$VERSION-x86_64.apk"
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,4 +81,4 @@ jobs:
           sha256sum PlainApp-Hemat-*.apk > SHA256SUMS.txt
           gh release create "hemat-v$VERSION-$GITHUB_RUN_NUMBER" PlainApp-Hemat-*.apk SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "PlainApp Hemat $VERSION (build $GITHUB_RUN_NUMBER)" \
-            --notes "$SIGNING_NOTE Installs next to the official PlainApp. Most phones need the arm64 file."
+            --notes "$SIGNING_NOTE Installs next to the official PlainApp. Most phones need the arm64 file; PC emulators need x86_64."
