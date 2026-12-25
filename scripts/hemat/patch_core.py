@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """PlainApp Hemat's changes to plain-core, made in cargo's own checkout before the build.
 
-Screen sharing: two more qualities, SUPER and ULTRA, for slow networks (ScreenMirrorMode.kt has them too).
+Screen sharing: two more qualities, SUPER and ULTRA, for slow networks (ScreenMirrorMode.kt has them too); and
+line.rs, with which the pictures follow a slow line instead of piling up in front of it.
 
 Paired devices are pinged every 20 seconds for as long as the process lives, also when nobody uses the app.
 pace.rs makes that every 5 minutes while the app is not on the screen, and a device that is away is tried
 less and less often.
 
 Each change names the exact text it replaces. If upstream has moved it, that change is left out: without the
-qualities the viewer falls back to Data Saver, and without the pace the script ends with an error, for the app
-to be built without it (see .github/workflows/hemat-apk.yml).
+qualities the viewer falls back to Data Saver, without the line a slow one lags as in the original app, and
+without the pace the script ends with an error, for the app to be built without it (see .github/workflows/hemat-apk.yml).
 Usage: patch_core.py [plain-core folder]   (default: the one Cargo.lock names, as cargo checked it out)
 """
 import json, os, shutil, subprocess, sys
@@ -29,6 +30,28 @@ QUALITIES = {
     ],
     MIRROR + "mutation.rs": [
         ("if mode==ScreenMirrorMode::Smooth {720}else{1080}", "if mode==ScreenMirrorMode::Hd {1080}else{720}"),
+    ],
+}
+
+SOCKET = "plain-server/src/http/websocket/"
+
+LINE = {
+    SOCKET + "mod.rs": [
+        ("#[cfg(feature = \"core\")]\npub(crate) mod screen;\n",
+         "#[cfg(feature = \"core\")]\npub(crate) mod screen;\n\n#[cfg(feature = \"core\")]\nmod line;\n"),
+    ],
+    SOCKET + "runtime.rs": [
+        ("    ws.max_message_size(65536)", "    if channel == Channel::Screen {\n        super::line::keep_short(&params.cid, remote);\n    }\n    ws.max_message_size(65536)"),
+        ("\nfn close(code: u16, reason: &'static str) -> Message {\n", "\npub(super) fn close(code: u16, reason: &'static str) -> Message {\n"),
+        ("\nfn enabled(state: &ServerState) -> bool {\n", "\npub(super) fn enabled(state: &ServerState) -> bool {\n"),
+        ("""                    if channel == Channel::ImageEditor {
+                        let Some(bytes) = stream""", """                    if channel == Channel::Screen {
+                        let Some(stream) = stream.take() else { break; };
+                        super::line::serve(&mut socket, stream, &mut receiver, &mut closed, &mut stop, &state, &params.cid).await;
+                        break;
+                    }
+                    if channel == Channel::ImageEditor {
+                        let Some(bytes) = stream"""),
     ],
 }
 
@@ -116,6 +139,12 @@ def main(core):
         patch(core, QUALITIES)
     except (LookupError, OSError) as e:
         print(f"::warning::only the first two screen sharing qualities in this build: {e}")
+    try:
+        patch(core, LINE)
+        shutil.copyfile(os.path.join(HERE, "line.rs"), os.path.join(core, *SOCKET.split("/"), "line.rs"))
+        print(f"added {SOCKET}line.rs")
+    except (LookupError, OSError) as e:
+        print(f"::warning::the shared screen lags on slow lines in this build: {e}")
     try:
         patch(core, PACE)
     except (LookupError, OSError) as e:

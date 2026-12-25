@@ -48,7 +48,7 @@ internal actual suspend fun executePlatformHostRequest(method: String, params: J
     "systemDeleteSmsRows", "systemMmsLatest", "systemMmsLaunch", "systemMmsCandidates" -> SystemSmsHost.handle(method, params)
     "systemScreenMirrorControls", "systemScreenMirrorResetTouch", "systemScreenMirrorState",
     "systemStartScreenMirror", "systemStopScreenMirror", "systemRequestScreenMirrorAudio",
-    "systemRequestScreenMirrorKeyFrame", "systemOpenAccessibilitySettings" -> SystemScreenMirrorHost.handle(method, params)
+    "systemRequestScreenMirrorKeyFrame", "systemScreenMirrorLine", "systemOpenAccessibilitySettings" -> SystemScreenMirrorHost.handle(method, params)
     "systemFileIndexId", "systemFileIndexRows", "systemFileIndexCount" -> SystemFilesHost.handle(method, params)
     "systemMediaBucketItemFacts", "systemMediaRows", "systemMediaCount", "systemMediaIdsFacts" -> SystemMediaHost.handle(method, params)
     "fileTaskScan", "fileTaskMediaSnapshot" -> FileTaskHost.handle(method, params)

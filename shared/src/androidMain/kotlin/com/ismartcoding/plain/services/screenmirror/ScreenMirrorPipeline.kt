@@ -170,9 +170,9 @@ class ScreenMirrorPipeline(
         )
 
     val effectiveResolution: Int
-        get() {
-            val full = profile.shortSide
-            return if (synchronized(adapter) { adapter.moving }) full * MOVING_SCALE_PERCENT / 100 else full
+        get() = synchronized(adapter) {
+            val full = if (adapter.small) minOf(profile.shortSide, ScreenMirrorAdapter.SMALL_SIDE) else profile.shortSide
+            if (adapter.moving) full * MOVING_SCALE_PERCENT / 100 else full
         }
 
     private fun targetBitrate(): Int = (profile.bitrate * synchronized(adapter) { adapter.bitrateScale }).toInt()
@@ -238,16 +238,32 @@ class ScreenMirrorPipeline(
 
     private fun adapt() {
         val target = profile
-        var wasMoving = false
-        var isMoving = false
+        adjust("screen or line") {
+            tick(SystemClock.elapsedRealtime(), (target.bitrate * bitrateScale).toInt(), target.frameRate, followMotion, target.shortSide)
+        }
+    }
+
+    /** Pictures wait for the line, which carries so much. Called by the core (scripts/hemat/line.rs). */
+    fun followLine(bitsPerSecond: Long) {
+        if (resting) return
+        val target = profile
+        adaptScope.launch {
+            adjust("line of ${bitsPerSecond / 1000} kbps") {
+                onLine(SystemClock.elapsedRealtime(), bitsPerSecond, target.bitrate, target.shortSide)
+            }
+        }
+    }
+
+    /** [change] returns true when the encoder has to follow; another size needs another encoder. */
+    private fun adjust(reason: String, change: ScreenMirrorAdapter.() -> Boolean) {
+        var before = false to false
+        var after = before
         val changed = synchronized(adapter) {
-            wasMoving = adapter.moving
-            val result = adapter.tick(SystemClock.elapsedRealtime(), targetBitrate(), target.frameRate, followMotion)
-            isMoving = adapter.moving
-            result
+            before = adapter.moving to adapter.small
+            adapter.change().also { after = adapter.moving to adapter.small }
         }
         if (!changed) return
-        if (wasMoving != isMoving) rebuildEncoderAndResize("screen moving=$isMoving")
+        if (before != after) rebuildEncoderAndResize("$reason, moving=${after.first} small=${after.second}")
         else videoEncoder?.setBitrate(targetBitrate())
     }
 
@@ -257,34 +273,39 @@ class ScreenMirrorPipeline(
 
     fun setQuality(quality: ScreenMirrorQuality) {
         if (this.quality == quality) return
-        this.quality = quality
-        rebuildEncoderAndResize("quality=${quality.mode}")
+        reshape("quality=${quality.mode}") { this.quality = quality }
         // Data Saver sends no sound until a viewer asks for it again.
         if (profile.saver) stopAudio() else if (virtualDisplay != null) startAudio()
     }
 
     fun setFps(fps: Int) {
         if (manualFps == fps) return
-        manualFps = fps
-        rebuildEncoderAndResize("fps=$fps")
+        reshape("fps=$fps") { manualFps = fps }
     }
 
     fun setSuperSaver(value: Boolean) {
         if (superSaver == value) return
-        superSaver = value
-        rebuildEncoderAndResize("super saver=$value")
+        reshape("super saver=$value") { superSaver = value }
         if (profile.saver) stopAudio() else if (virtualDisplay != null) startAudio()
     }
 
     fun setUltra(value: Boolean) {
         if (ultra == value) return
-        ultra = value
-        rebuildEncoderAndResize("ultra saver=$value")
+        reshape("ultra saver=$value") { ultra = value }
         if (profile.saver) stopAudio() else if (virtualDisplay != null) startAudio()
     }
 
     fun setFollowMotion(value: Boolean) {
         followMotion = value
+    }
+
+    /** [change] is one of [profile]. */
+    private inline fun reshape(reason: String, change: () -> Unit) {
+        val before = profile.bitrate
+        change()
+        val after = profile
+        synchronized(adapter) { adapter.onProfile(SystemClock.elapsedRealtime(), before, after.bitrate, after.shortSide) }
+        rebuildEncoderAndResize(reason)
     }
 
     private fun rebuildEncoderAndResize(reason: String) {
@@ -320,8 +341,13 @@ class ScreenMirrorPipeline(
 
     /** Every viewer asks when it joins, so this is also how the pipeline hears that someone is watching. */
     fun requestKeyFrame() {
+        val joins = restAt != null
         restAt = null
-        if (!resting) return askKeyFrame()
+        val modest = joins && synchronized(adapter) { adapter.onViewerJoined(SystemClock.elapsedRealtime(), profile.bitrate) }
+        if (!resting) {
+            if (modest) videoEncoder?.setBitrate(targetBitrate())
+            return askKeyFrame()
+        }
         adaptScope.launch {
             while (resting && restAt == null && virtualDisplay != null) {
                 try {
@@ -389,9 +415,10 @@ class ScreenMirrorPipeline(
 
     private fun createVideoEncoder(w: Int, h: Int): MediaCodecVideoEncoder {
         val target = profile
+        val small = synchronized(adapter) { adapter.small }
         val video = MediaCodecVideoEncoder(
             width = w, height = h,
-            frameRate = target.frameRate,
+            frameRate = if (small) minOf(target.frameRate, ScreenMirrorAdapter.SMALL_FPS) else target.frameRate,
             bitrateBps = targetBitrate(),
             // Data Saver keeps the sparse key frames and idle repeats on every phone: both cost data.
             iFrameIntervalSec = if (target.saver) 10 else lowEndPolicy.iFrameIntervalSec,

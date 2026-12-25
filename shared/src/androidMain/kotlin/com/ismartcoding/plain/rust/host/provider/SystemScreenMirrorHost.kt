@@ -75,6 +75,11 @@ internal object SystemScreenMirrorHost {
             requestScreenMirrorKeyFrame()
             hostResult(true)
         }
+        "systemScreenMirrorLine" -> {
+            val bits = checkNotNull(params["bitsPerSecond"]?.jsonPrimitive?.longOrNull)
+            ScreenMirrorService.instance?.getPipeline()?.followLine(bits)
+            hostResult()
+        }
         else -> error("Unsupported provider operation")
     }
 
