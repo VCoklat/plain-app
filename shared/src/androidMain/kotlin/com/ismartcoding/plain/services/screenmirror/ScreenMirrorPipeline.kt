@@ -44,6 +44,7 @@ class ScreenMirrorPipeline(
     private var manualFps: Int = 0,
     private var superSaver: Boolean = false,
     private var followMotion: Boolean = false,
+    private var ultra: Boolean = false,
 ) {
     companion object {
         private const val TAG = "MirrorPipeline"
@@ -161,7 +162,7 @@ class ScreenMirrorPipeline(
     }
 
     private val profile: ScreenMirrorProfile
-        get() = ScreenMirrorProfile.of(quality.mode == ScreenMirrorMode.SMOOTH, manualFps, superSaver)
+        get() = ScreenMirrorProfile.of(quality.mode == ScreenMirrorMode.SMOOTH, manualFps, superSaver, ultra)
 
     val effectiveResolution: Int
         get() {
@@ -267,6 +268,13 @@ class ScreenMirrorPipeline(
         if (superSaver == value) return
         superSaver = value
         rebuildEncoderAndResize("super saver=$value")
+        if (profile.saver) stopAudio() else if (virtualDisplay != null) startAudio()
+    }
+
+    fun setUltra(value: Boolean) {
+        if (ultra == value) return
+        ultra = value
+        rebuildEncoderAndResize("ultra saver=$value")
         if (profile.saver) stopAudio() else if (virtualDisplay != null) startAudio()
     }
 

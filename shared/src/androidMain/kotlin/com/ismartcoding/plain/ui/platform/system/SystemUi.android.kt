@@ -8,6 +8,7 @@ import com.ismartcoding.plain.ui.platform.media.findActivity
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
+import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.compose.LocalActivity
@@ -41,6 +42,16 @@ actual fun keepScreenOn(enabled: Boolean) {
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     } else {
         activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+}
+
+private const val DIMMED = 0.25f
+
+actual fun dimScreen(enabled: Boolean) {
+    val activity = mainActivity ?: return
+    val own = Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 255) / 255f
+    activity.window.attributes = activity.window.attributes.apply {
+        screenBrightness = if (enabled) minOf(own, DIMMED) else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     }
 }
 

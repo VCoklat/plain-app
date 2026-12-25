@@ -48,6 +48,13 @@ class ShizukuMirrorInput : Binder() {
         screenOff = off
     }
 
+    private fun setAnimationScales(values: List<String>) {
+        val commands = AnimationScales.NAMES.zip(values) { name, value -> "settings put global $name ${value.toFloat()}" }
+        check(commands.size == AnimationScales.NAMES.size)
+        val shell = Runtime.getRuntime().exec(arrayOf("sh", "-c", commands.joinToString(" && ")))
+        check(shell.waitFor() == 0) { shell.errorStream.bufferedReader().readText().take(300) }
+    }
+
     @Synchronized
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
         when (code) {
@@ -59,6 +66,7 @@ class ShizukuMirrorInput : Binder() {
             }
             IBinder.FIRST_CALL_TRANSACTION + 1 -> touch.reset()
             IBinder.FIRST_CALL_TRANSACTION + 2 -> setScreenOff(data.readInt() != 0)
+            IBinder.FIRST_CALL_TRANSACTION + 3 -> setAnimationScales(requireNotNull(data.createStringArrayList()))
             16777115 -> try {
                 touch.reset()
                 setScreenOff(false)

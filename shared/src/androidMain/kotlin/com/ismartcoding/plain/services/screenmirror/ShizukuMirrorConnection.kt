@@ -68,6 +68,18 @@ internal class ShizukuMirrorConnection {
         }
     }
 
+    /** One value for each of [AnimationScales.NAMES]; false when the service is not there or Android refused. */
+    fun setAnimationScales(values: List<String>): Boolean {
+        val service = binder ?: return false
+        return try {
+            transact(service, IBinder.FIRST_CALL_TRANSACTION + 3) { writeStringList(values) }
+            true
+        } catch (e: Exception) {
+            LogCat.e("Could not change the animation speeds", e)
+            false
+        }
+    }
+
     fun close() {
         closed = true
         if (!bound) return

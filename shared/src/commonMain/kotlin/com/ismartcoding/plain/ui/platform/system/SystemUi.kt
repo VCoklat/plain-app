@@ -22,6 +22,12 @@ expect fun isGestureInteractionMode(): Boolean
 expect fun keepScreenOn(enabled: Boolean)
 
 /**
+ * Dim the screen while this app shows it, or give the user's own brightness back. Never brighter than that.
+ * iOS: no-op.
+ */
+expect fun dimScreen(enabled: Boolean)
+
+/**
  * Hide the system navigation bar for the current window.
  */
 expect fun hideNavigationBar()
