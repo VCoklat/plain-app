@@ -51,6 +51,10 @@ class ScreenMirrorPipeline(
         // Picture size while the screen keeps changing, when following motion.
         private const val MOVING_SCALE_PERCENT = 75
         private const val ADAPT_PERIOD_MS = 1_000L
+        // Without a viewer the pipeline rests: this long after sharing starts, time to open the viewer...
+        private const val FIRST_VIEWER_MS = 60_000L
+        // ... and this long after the last one left. A lost connection is mostly back sooner.
+        private const val NEXT_VIEWER_MS = 10_000L
     }
 
     /**
@@ -120,6 +124,16 @@ class ScreenMirrorPipeline(
     private val adaptScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var adaptJob: Job? = null
 
+    /** Nobody watches, so nothing is captured, encoded or sent until a viewer asks for a picture. */
+    @Volatile
+    private var resting = false
+
+    /** When to rest unless a viewer asks for a picture before; null while one is watching. */
+    @Volatile
+    private var restAt: Long? = null
+
+    val unwatched: Boolean get() = restAt != null
+
     @Volatile
     private var audioFrameId: Int = 0
 
@@ -160,13 +174,60 @@ class ScreenMirrorPipeline(
     fun start() {
         val (w, h, dpi) = computeCaptureSize(effectiveResolution)
         startEncoders(w, h, dpi)
+        restAt = SystemClock.elapsedRealtime() + FIRST_VIEWER_MS
+        keepAdapting()
+    }
+
+    private fun keepAdapting() {
         adaptJob?.cancel()
         adaptJob = adaptScope.launch {
             while (isActive) {
                 delay(ADAPT_PERIOD_MS)
+                val due = restAt
+                // A viewer has to know the codec before it asks for a picture.
+                if (due != null && SystemClock.elapsedRealtime() >= due && cachedConfig != null) {
+                    rest()
+                    break
+                }
                 adapt()
             }
         }
+    }
+
+    private fun rest() {
+        LogCat.d("$TAG: nobody is watching, resting")
+        resting = true
+        virtualDisplay?.surface = null
+        try {
+            videoEncoder?.stop()
+        } catch (_: Exception) {
+        }
+        videoEncoder = null
+        cachedKeyFrame = null
+        stopAudio()
+    }
+
+    private fun wake() {
+        val display = virtualDisplay ?: return
+        val (w, h, dpi) = computeCaptureSize(effectiveResolution)
+        val video = createVideoEncoder(w, h)
+        try {
+            display.resize(w, h, dpi)
+            display.surface = video.getInputSurface()
+        } catch (e: Exception) {
+            videoEncoder = null
+            video.stop()
+            throw e
+        }
+        resting = false
+        LogCat.d("$TAG: a viewer is there, encoder at ${w}x${h}")
+        if (!profile.saver) startAudio()
+        keepAdapting()
+    }
+
+    /** The last viewer left. */
+    fun onViewersLeft() {
+        adaptScope.launch { restAt = SystemClock.elapsedRealtime() + NEXT_VIEWER_MS }
     }
 
     private fun adapt() {
@@ -244,7 +305,23 @@ class ScreenMirrorPipeline(
         coIO { RustHostReports.screenMirrorCodec(config) }
     }
 
+    /** Every viewer asks when it joins, so this is also how the pipeline hears that someone is watching. */
     fun requestKeyFrame() {
+        restAt = null
+        if (!resting) return askKeyFrame()
+        adaptScope.launch {
+            while (resting && restAt == null && virtualDisplay != null) {
+                try {
+                    wake()
+                } catch (e: Exception) {
+                    LogCat.e("$TAG: could not go on: ${e.message}", e)
+                    delay(ADAPT_PERIOD_MS)
+                }
+            }
+        }
+    }
+
+    private fun askKeyFrame() {
         if (synchronized(adapter) { adapter.onKeyFrameRequest(SystemClock.elapsedRealtime()) }) {
             LogCat.d("$TAG: viewer keeps losing frames, lowering the bitrate")
             videoEncoder?.setBitrate(targetBitrate())
@@ -287,7 +364,7 @@ class ScreenMirrorPipeline(
     }
 
     fun startAudio() {
-        if (audioEncoder != null || !isQPlus() || !Permission.RECORD_AUDIO.isGranted()) return
+        if (resting || audioEncoder != null || !isQPlus() || !Permission.RECORD_AUDIO.isGranted()) return
         audioEncoder = MediaCodecAudioEncoder(projection).apply {
             onEncoded = { opus, pts ->
                 val packet = VideoPacket.encode(audioFrameId++, pts, VideoPacket.FLAG_AUDIO, opus)
@@ -309,10 +386,12 @@ class ScreenMirrorPipeline(
             latency = lowEndPolicy.latency,
         ).also {
             it.onCodecConfig = { configBytes ->
+                // Viewers that have the same one need no round trip: they go on with the next key frame.
+                val known = configBytes.contentEquals(cachedConfig)
                 cachedConfig = configBytes
                 cachedKeyFrame = null
                 LogCat.d("$TAG: cached annex-B config ${configBytes.size}B")
-                pendingConfigBroadcast = configBytes
+                if (!known) pendingConfigBroadcast = configBytes
             }
             it.onEncoded = onEncoded@{ nalu, isKey, pts ->
                 synchronized(adapter) { adapter.onFrame(nalu.size, isKey) }
@@ -329,10 +408,15 @@ class ScreenMirrorPipeline(
             }
             it.onOverloaded = onOverloaded@{
                 if (lowEndPolicy.onEncoderOverloaded()) {
-                    rebuildEncoderAndResize("encoder overloaded")
+                    adaptScope.launch { rebuildEncoderAndResize("encoder overloaded") }
                 }
             }
-            it.start()
+            try {
+                it.start()
+            } catch (e: Exception) {
+                it.stop()
+                throw e
+            }
         }
         synchronized(adapter) { adapter.onEncoderStarted(SystemClock.elapsedRealtime()) }
         videoEncoder = video
