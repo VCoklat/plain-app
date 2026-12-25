@@ -162,7 +162,7 @@ internal fun ScreenMirrorPage(nav: NavHostController, remote: ContentSource.Remo
                     ) {
                         failed = false
                         session = ScreenMirrorSession(
-                            remote.api, remote.capabilities, remote.client::subscribe, ScreenMirrorSettings.viewMode,
+                            remote.api, remote.capabilities, ScreenMirrorSettings.viewMode, remote.client::subscribe,
                         )
                     }
                 }

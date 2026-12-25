@@ -34,9 +34,9 @@ internal expect fun openMirrorAudio(): MirrorAudio
 internal class ScreenMirrorSession(
     private val api: GraphqlClient,
     capabilities: Collection<Capability>,
-    private val subscribe: (List<GraphqlOperation>) -> Flow<GraphqlResponse>,
     /** The quality to begin with; null takes the other phone's. */
     private val wanted: ScreenMirrorMode? = null,
+    private val subscribe: (List<GraphqlOperation>) -> Flow<GraphqlResponse>,
 ) {
     var audioSupported by mutableStateOf(Capability.MIRROR_AUDIO in capabilities)
         private set
