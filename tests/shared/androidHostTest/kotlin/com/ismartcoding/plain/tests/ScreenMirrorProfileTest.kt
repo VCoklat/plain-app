@@ -27,4 +27,11 @@ class ScreenMirrorProfileTest {
         assertEquals(2_000_000, ScreenMirrorProfile.of(true, 60).bitrate)
         assertEquals(4_000_000, ScreenMirrorProfile.of(false, 15).bitrate)
     }
+
+    @Test
+    fun `ultra saver has few frames whatever else is chosen`() {
+        assertEquals(ScreenMirrorProfile(540, 15, 500_000, true), ScreenMirrorProfile.of(false, 0, ultra = true))
+        assertEquals(15, ScreenMirrorProfile.of(false, 60, ultra = true).frameRate)
+        assertEquals(10, ScreenMirrorProfile.of(true, 10, superSaver = true, ultra = true).frameRate)
+    }
 }

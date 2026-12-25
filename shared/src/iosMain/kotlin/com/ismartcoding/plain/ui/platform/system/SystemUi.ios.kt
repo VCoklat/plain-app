@@ -24,6 +24,10 @@ actual fun keepScreenOn(enabled: Boolean) {
     UIApplication.sharedApplication.setIdleTimerDisabled(enabled)
 }
 
+actual fun dimScreen(enabled: Boolean) {
+    // The brightness belongs to the whole device there.
+}
+
 actual fun hideNavigationBar() {
     // iOS has no legacy navigation bar; controlled via Compose safe areas.
 }

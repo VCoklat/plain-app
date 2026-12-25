@@ -18,9 +18,11 @@ import com.ismartcoding.plain.features.screenmirror.ScreenMirrorControlAction.*
 import com.ismartcoding.plain.features.screenmirror.ScreenMirrorMode
 import com.ismartcoding.plain.i18n.*
 import com.ismartcoding.plain.lib.logcat.LogCat
+import com.ismartcoding.plain.platform.media.ScreenMirrorSettings
 import com.ismartcoding.plain.rust.graphql.ContentSource
 import com.ismartcoding.plain.ui.base.*
 import com.ismartcoding.plain.ui.components.*
+import com.ismartcoding.plain.ui.media.extensions.collectAsStateValue
 import com.ismartcoding.plain.ui.navigation.PBackHandler
 import com.ismartcoding.plain.ui.resources.Res as UiRes
 import com.ismartcoding.plain.ui.resources.arrow_left
@@ -29,12 +31,14 @@ import com.ismartcoding.plain.ui.resources.circle
 import com.ismartcoding.plain.ui.resources.fullscreen
 import com.ismartcoding.plain.ui.resources.fullscreen_exit
 import com.ismartcoding.plain.ui.resources.circle_x
+import com.ismartcoding.plain.ui.platform.system.dimScreen
 import com.ismartcoding.plain.ui.platform.system.setImmersiveFullscreen
 import com.ismartcoding.plain.ui.platform.system.exitImmersiveFullscreen
 import com.ismartcoding.plain.ui.resources.mouse_pointer
 import com.ismartcoding.plain.ui.resources.screen_hd
 import com.ismartcoding.plain.ui.resources.screen_smooth
 import com.ismartcoding.plain.ui.resources.square
+import com.ismartcoding.plain.ui.resources.sun_moon
 import com.ismartcoding.plain.ui.resources.volume_2
 import com.ismartcoding.plain.ui.resources.volume_x
 import com.ismartcoding.plain.ui.state.launchSafe
@@ -95,6 +99,10 @@ internal fun ScreenMirrorPage(nav: NavHostController, remote: ContentSource.Remo
         if (full) {
             setImmersiveFullscreen()
             DisposableEffect(Unit) { onDispose { exitImmersiveFullscreen() } }
+        }
+        if (ready && current != null && dimmed(current)) DisposableEffect(Unit) {
+            dimScreen(true)
+            onDispose { dimScreen(false) }
         }
         PScaffold(
             topBar = {
@@ -161,6 +169,11 @@ internal fun ScreenMirrorPage(nav: NavHostController, remote: ContentSource.Remo
     }
 }
 
+/** The viewer's own choice; until there is one, Data Saver dims. */
+@Composable
+private fun dimmed(session: ScreenMirrorSession) =
+    ScreenMirrorSettings.dim.collectAsStateValue() ?: (session.mode == ScreenMirrorMode.SMOOTH)
+
 @Composable
 private fun MirrorToolbar(session: ScreenMirrorSession, control: () -> Unit, expand: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -201,6 +214,11 @@ private fun MirrorToolbar(session: ScreenMirrorSession, control: () -> Unit, exp
                 if (highDefinition) UiRes.drawable.screen_hd else UiRes.drawable.screen_smooth,
                 contentDescription = if (highDefinition) hd else smooth,
             ) { quality = true }
+            val dim = dimmed(session)
+            PIconButton(
+                UiRes.drawable.sun_moon,
+                contentDescription = stringResource(if (dim) Res.string.mirror_undim else Res.string.mirror_dim),
+            ) { ScreenMirrorSettings.setDim(!dim) }
             PIconButton(UiRes.drawable.fullscreen, contentDescription = stringResource(Res.string.fullscreen), click = expand)
         }
     }

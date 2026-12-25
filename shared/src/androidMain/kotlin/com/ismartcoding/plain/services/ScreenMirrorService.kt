@@ -21,6 +21,7 @@ import com.ismartcoding.plain.lib.logcat.LogCat
 import com.ismartcoding.plain.app.AppIntents
 import com.ismartcoding.plain.ui.platform.notifications.NotificationHelper
 import com.ismartcoding.plain.mediaProjectionManager
+import com.ismartcoding.plain.services.screenmirror.AnimationScales
 import com.ismartcoding.plain.services.screenmirror.ScreenMirrorOrientationState
 import com.ismartcoding.plain.services.screenmirror.ShizukuMirrorConnection
 import com.ismartcoding.plain.services.screenmirror.ScreenMirrorPipeline
@@ -62,7 +63,16 @@ class ScreenMirrorService : LifecycleService() {
         lifecycleScope.launch { ScreenMirrorSettings.fps.collect { pipeline?.setFps(it) } }
         lifecycleScope.launch { ScreenMirrorSettings.superSaver.collect { pipeline?.setSuperSaver(it) } }
         lifecycleScope.launch { ScreenMirrorSettings.followMotion.collect { pipeline?.setFollowMotion(it) } }
-        shizukuInput.onConnected = { applyScreenOff(ScreenMirrorSettings.screenOff.value) }
+        lifecycleScope.launch {
+            ScreenMirrorSettings.ultra.collect {
+                pipeline?.setUltra(it)
+                if (shizukuInput.connected) applyAnimations(off = it)
+            }
+        }
+        shizukuInput.onConnected = {
+            applyScreenOff(ScreenMirrorSettings.screenOff.value)
+            applyAnimations(off = ScreenMirrorSettings.ultra.value)
+        }
         lifecycleScope.launch { ScreenMirrorSettings.screenOff.collect { applyScreenOff(it) } }
         lifecycleScope.launch {
             try {
@@ -80,6 +90,8 @@ class ScreenMirrorService : LifecycleService() {
         val applied = shizukuInput.setScreenOff(off)
         if (off && applied) keepAwake() else releaseAwake()
     }
+
+    private fun applyAnimations(off: Boolean) = AnimationScales.apply(this, off, shizukuInput::setAnimationScales)
 
     @Suppress("DEPRECATION")
     private fun keepAwake() {
@@ -176,6 +188,7 @@ class ScreenMirrorService : LifecycleService() {
             manualFps = ScreenMirrorSettings.fps.value,
             superSaver = ScreenMirrorSettings.superSaver.value,
             followMotion = ScreenMirrorSettings.followMotion.value,
+            ultra = ScreenMirrorSettings.ultra.value,
         )
         pipeline = p
         try {
@@ -198,6 +211,7 @@ class ScreenMirrorService : LifecycleService() {
         running = false
         shizukuInput.setScreenOff(false)
         releaseAwake()
+        applyAnimations(off = false)
         try {
             shizukuInput.close()
         } catch (error: RuntimeException) {

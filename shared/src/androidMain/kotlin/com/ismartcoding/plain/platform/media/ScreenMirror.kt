@@ -41,6 +41,8 @@ fun stopScreenMirror() {
 
 suspend fun dispatchScreenMirrorControls(params: JsonObject) {
     val mirror = ScreenMirrorService.instance?.takeIf { it.isRunning() } ?: return
+    // Whoever touches the screen is watching it.
+    mirror.getPipeline()?.let { if (it.unwatched) it.requestKeyFrame() }
     val size = PlainAccessibilityService.getScreenSize(appContext)
     when (mirror.input()) {
         null -> error("Screen control unavailable")
@@ -57,8 +59,9 @@ fun requestScreenMirrorKeyFrame() {
     ScreenMirrorService.instance?.getPipeline()?.requestKeyFrame()
 }
 
-
+/** The core calls this when the last viewer of the screen has left. */
 fun resetScreenMirrorTouchStream() {
+    ScreenMirrorService.instance?.getPipeline()?.onViewersLeft()
     ScreenMirrorService.instance?.shizukuInput?.reset()
     TouchInjectThread.handler.post {
         StreamTouchInjector.reset()

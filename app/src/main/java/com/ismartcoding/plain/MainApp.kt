@@ -3,6 +3,7 @@ package com.ismartcoding.plain
 import android.app.Application
 import android.content.ComponentCallbacks2
 import com.ismartcoding.plain.platform.media.clearImageMemoryCache
+import com.ismartcoding.plain.services.OnScreen
 
 class MainApp : Application() {
     override fun onCreate() {
@@ -11,6 +12,7 @@ class MainApp : Application() {
         CrashHandler.install(this)
         NetworkMonitor.init(this)
         initializeApp()
+        OnScreen.watch(this)
     }
 
     override fun onTrimMemory(level: Int) {

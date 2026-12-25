@@ -3,6 +3,8 @@ pub(crate) mod assets;
 mod ble;
 #[cfg(target_os = "android")]
 mod legacy_upgrade;
+#[cfg(target_os = "android")]
+mod on_screen;
 pub(crate) mod host;
 pub(crate) mod graphql;
 pub(crate) mod management;

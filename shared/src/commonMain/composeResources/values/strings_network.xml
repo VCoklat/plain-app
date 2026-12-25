@@ -216,6 +216,10 @@
     <string name="mirror_screen_off_description">Needs Shizuku. Press power twice to get the screen back</string>
     <string name="mirror_super_saver">Super Data Saver</string>
     <string name="mirror_super_saver_description">540p at about 1 Mbps. Text may look softer</string>
+    <string name="mirror_ultra">Ultra Saver</string>
+    <string name="mirror_ultra_description">540p, 15 frames a second and about 0.5 Mbps. While sharing, animations on this phone are off (needs Shizuku)</string>
+    <string name="mirror_dim">Dim this screen</string>
+    <string name="mirror_undim">Normal brightness</string>
     <string name="mirror_follow_motion">Smaller picture while the screen moves</string>
     <string name="mirror_follow_motion_description">Less heat while scrolling or playing video; full size again when still</string>
     <string name="mirror_checking">Checking Shizuku…</string>
