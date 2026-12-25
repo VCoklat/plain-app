@@ -13,3 +13,10 @@ internal actual fun readScreenMirrorFlag(key: String): Boolean = NSUserDefaults.
 internal actual fun writeScreenMirrorFlag(key: String, value: Boolean) {
     NSUserDefaults.standardUserDefaults.setBool(value, "screen_mirror_$key")
 }
+
+internal actual fun readScreenMirrorWord(key: String): String =
+    NSUserDefaults.standardUserDefaults.stringForKey("screen_mirror_$key").orEmpty()
+
+internal actual fun writeScreenMirrorWord(key: String, value: String) {
+    NSUserDefaults.standardUserDefaults.setObject(value, "screen_mirror_$key")
+}

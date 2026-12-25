@@ -35,6 +35,7 @@ import com.ismartcoding.plain.ui.components.PSwitch
 import com.ismartcoding.plain.ui.media.extensions.collectAsStateValue
 import com.ismartcoding.plain.ui.state.launchSafe
 import com.ismartcoding.plain.ui.theme.PlainTheme
+import com.ismartcoding.plain.ui.tools.HematText
 import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,53 +86,53 @@ internal fun HardwareSharingSettingsPage(navController: NavHostController) {
 private fun ScreenMirrorFpsCard() {
     val fps = ScreenMirrorSettings.fps.collectAsStateValue()
     var editing by remember { mutableStateOf(false) }
-    val automatic = stringResource(Res.string.mirror_fps_auto)
+    val automatic = HematText.fpsAutomatic
     VerticalSpace(dp = 16.dp)
     PCard(modifier = Modifier.padding(horizontal = PlainTheme.PAGE_HORIZONTAL_MARGIN)) {
         PListItem(
             modifier = Modifier.clickable { editing = true },
-            title = stringResource(Res.string.mirror_fps),
-            subtitle = stringResource(Res.string.mirror_fps_description),
+            title = HematText.fps,
+            subtitle = HematText.fpsDescription,
             value = if (fps == 0) automatic else "$fps fps",
             showMore = true,
         )
         val superSaver = ScreenMirrorSettings.superSaver.collectAsStateValue()
         PListItem(
             modifier = Modifier.clickable { ScreenMirrorSettings.setSuperSaver(!superSaver) },
-            title = stringResource(Res.string.mirror_super_saver),
-            subtitle = stringResource(Res.string.mirror_super_saver_description),
+            title = HematText.superSaver,
+            subtitle = HematText.superSaverDescription,
             action = { PSwitch(checked = superSaver, onCheckedChange = { ScreenMirrorSettings.setSuperSaver(it) }) },
         )
         val ultra = ScreenMirrorSettings.ultra.collectAsStateValue()
         PListItem(
             modifier = Modifier.clickable { ScreenMirrorSettings.setUltra(!ultra) },
-            title = stringResource(Res.string.mirror_ultra),
-            subtitle = stringResource(Res.string.mirror_ultra_description),
+            title = HematText.ultra,
+            subtitle = HematText.ultraDescription,
             action = { PSwitch(checked = ultra, onCheckedChange = { ScreenMirrorSettings.setUltra(it) }) },
         )
         val screenOff = ScreenMirrorSettings.screenOff.collectAsStateValue()
         PListItem(
             modifier = Modifier.clickable { ScreenMirrorSettings.setScreenOff(!screenOff) },
-            title = stringResource(Res.string.mirror_screen_off),
-            subtitle = stringResource(Res.string.mirror_screen_off_description),
+            title = HematText.screenOff,
+            subtitle = HematText.screenOffDescription,
             action = { PSwitch(checked = screenOff, onCheckedChange = { ScreenMirrorSettings.setScreenOff(it) }) },
         )
         val followMotion = ScreenMirrorSettings.followMotion.collectAsStateValue()
         PListItem(
             modifier = Modifier.clickable { ScreenMirrorSettings.setFollowMotion(!followMotion) },
-            title = stringResource(Res.string.mirror_follow_motion),
-            subtitle = stringResource(Res.string.mirror_follow_motion_description),
+            title = HematText.followMotion,
+            subtitle = HematText.followMotionDescription,
             action = { PSwitch(checked = followMotion, onCheckedChange = { ScreenMirrorSettings.setFollowMotion(it) }) },
         )
     }
     if (editing) TextFieldDialog(
-        title = stringResource(Res.string.mirror_fps),
-        description = stringResource(Res.string.mirror_fps_input),
+        title = HematText.fps,
+        description = HematText.fpsInput,
         value = if (fps == 0) "" else fps.toString(),
         placeholder = automatic,
         allowEmpty = true,
         validator = { text -> text.isBlank() || text.trim().toIntOrNull()?.let { it == 0 || it in ScreenMirrorProfile.MIN_FPS..ScreenMirrorProfile.MAX_FPS } == true },
-        validationErrorText = stringResource(Res.string.mirror_fps_input),
+        validationErrorText = HematText.fpsInput,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
         onDismissRequest = { editing = false },
         onConfirm = {

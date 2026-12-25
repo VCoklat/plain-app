@@ -162,7 +162,12 @@ class ScreenMirrorPipeline(
     }
 
     private val profile: ScreenMirrorProfile
-        get() = ScreenMirrorProfile.of(quality.mode == ScreenMirrorMode.SMOOTH, manualFps, superSaver, ultra)
+        get() = ScreenMirrorProfile.of(
+            saver = quality.mode != ScreenMirrorMode.HD,
+            manualFps = manualFps,
+            superSaver = superSaver || quality.mode == ScreenMirrorMode.SUPER,
+            ultra = ultra || quality.mode == ScreenMirrorMode.ULTRA,
+        )
 
     val effectiveResolution: Int
         get() {

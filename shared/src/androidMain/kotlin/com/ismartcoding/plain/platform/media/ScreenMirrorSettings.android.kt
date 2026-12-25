@@ -16,3 +16,9 @@ internal actual fun readScreenMirrorFlag(key: String): Boolean = preferences().g
 internal actual fun writeScreenMirrorFlag(key: String, value: Boolean) {
     preferences().edit().putBoolean(key, value).apply()
 }
+
+internal actual fun readScreenMirrorWord(key: String): String = preferences().getString(key, null).orEmpty()
+
+internal actual fun writeScreenMirrorWord(key: String, value: String) {
+    preferences().edit().putString(key, value).apply()
+}

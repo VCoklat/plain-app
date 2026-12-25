@@ -1,5 +1,6 @@
 package com.ismartcoding.plain.services
 
+import com.ismartcoding.plain.features.screenmirror.ScreenMirrorMode
 import com.ismartcoding.plain.platform.media.ScreenMirrorSettings
 import com.ismartcoding.plain.rust.native.RustHostReports
 import com.ismartcoding.plain.lib.JsonHelper
@@ -66,17 +67,20 @@ class ScreenMirrorService : LifecycleService() {
         lifecycleScope.launch {
             ScreenMirrorSettings.ultra.collect {
                 pipeline?.setUltra(it)
-                if (shizukuInput.connected) applyAnimations(off = it)
+                if (shizukuInput.connected) applyAnimations(off = calm)
             }
         }
         shizukuInput.onConnected = {
             applyScreenOff(ScreenMirrorSettings.screenOff.value)
-            applyAnimations(off = ScreenMirrorSettings.ultra.value)
+            applyAnimations(off = calm)
         }
         lifecycleScope.launch { ScreenMirrorSettings.screenOff.collect { applyScreenOff(it) } }
         lifecycleScope.launch {
             try {
-                Prefs.screenMirrorQuality.collect { pipeline?.setQuality(it) }
+                Prefs.screenMirrorQuality.collect {
+                    pipeline?.setQuality(it)
+                    if (shizukuInput.connected) applyAnimations(off = calm)
+                }
             } catch (canceled: CancellationException) {
                 throw canceled
             } catch (error: Exception) {
@@ -85,6 +89,10 @@ class ScreenMirrorService : LifecycleService() {
             }
         }
     }
+
+    /** Ultra Saver, by this phone's own choice or the viewer's. */
+    private val calm: Boolean
+        get() = ScreenMirrorSettings.ultra.value || Prefs.screenMirrorQuality.value.mode == ScreenMirrorMode.ULTRA
 
     private fun applyScreenOff(off: Boolean) {
         val applied = shizukuInput.setScreenOff(off)

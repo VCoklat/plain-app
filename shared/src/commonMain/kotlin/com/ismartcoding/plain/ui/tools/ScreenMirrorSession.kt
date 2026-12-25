@@ -35,6 +35,8 @@ internal class ScreenMirrorSession(
     private val api: GraphqlClient,
     capabilities: Collection<Capability>,
     private val subscribe: (List<GraphqlOperation>) -> Flow<GraphqlResponse>,
+    /** The quality to begin with; null takes the other phone's. */
+    private val wanted: ScreenMirrorMode? = null,
 ) {
     var audioSupported by mutableStateOf(Capability.MIRROR_AUDIO in capabilities)
         private set
@@ -67,6 +69,8 @@ internal class ScreenMirrorSession(
                             mode = api.execute(GraphqlRequest<ScreenMirrorQuality>(
                                 "query { screenMirrorQuality { mode resolution } }", field = "screenMirrorQuality",
                             )).mode
+                            if (wanted != null && !begun) begin(wanted)
+                            begun = true
                             active = true
                         } else if (active || owned) {
                             owned = false
@@ -96,12 +100,28 @@ internal class ScreenMirrorSession(
         }
     }
 
+    private var begun = false
+
+    /** An older PlainApp at the other end knows only the first two qualities. */
+    private suspend fun begin(value: ScreenMirrorMode) {
+        for (next in listOf(value, ScreenMirrorMode.SMOOTH)) {
+            if (next == mode) return
+            try {
+                return setMode(next)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogCat.e("Screen mirror quality $next was refused", e)
+            }
+        }
+    }
+
     suspend fun setMode(value: ScreenMirrorMode) {
         check(api.execute(GraphqlRequest<Boolean>(
             $$"mutation($mode: ScreenMirrorMode!) { updateScreenMirrorQuality(mode: $mode) }",
             mapOf(variable("mode", value)), field = "updateScreenMirrorQuality",
         )))
-        if (value != mode && value == ScreenMirrorMode.SMOOTH) {
+        if (value != mode && value != ScreenMirrorMode.HD) {
             sound = false
             audioReady = false
             audioPackets.trySend(null)

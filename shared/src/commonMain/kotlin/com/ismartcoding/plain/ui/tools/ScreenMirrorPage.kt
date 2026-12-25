@@ -161,7 +161,9 @@ internal fun ScreenMirrorPage(nav: NavHostController, remote: ContentSource.Remo
                         buttonText = if (current == null) stringResource(if (failed) Res.string.retry else Res.string.mirror_view) else null,
                     ) {
                         failed = false
-                        session = ScreenMirrorSession(remote.api, remote.capabilities, remote.client::subscribe)
+                        session = ScreenMirrorSession(
+                            remote.api, remote.capabilities, remote.client::subscribe, ScreenMirrorSettings.viewMode,
+                        )
                     }
                 }
             }
@@ -172,19 +174,20 @@ internal fun ScreenMirrorPage(nav: NavHostController, remote: ContentSource.Remo
 /** The viewer's own choice; until there is one, Data Saver dims. */
 @Composable
 private fun dimmed(session: ScreenMirrorSession) =
-    ScreenMirrorSettings.dim.collectAsStateValue() ?: (session.mode == ScreenMirrorMode.SMOOTH)
+    ScreenMirrorSettings.dim.collectAsStateValue() ?: (session.mode != ScreenMirrorMode.HD)
 
 @Composable
 private fun MirrorToolbar(session: ScreenMirrorSession, control: () -> Unit, expand: () -> Unit) {
     val scope = rememberCoroutineScope()
     var quality by remember { mutableStateOf(false) }
-    val hd = stringResource(Res.string.mirror_hd)
-    val smooth = stringResource(Res.string.mirror_smooth)
     if (quality) RadioDialog(
-        title = stringResource(Res.string.mirror_quality),
+        title = HematText.quality,
         options = ScreenMirrorMode.entries.map { mode ->
-            RadioDialogOption(if (mode == ScreenMirrorMode.HD) hd else smooth, mode == session.mode) {
-                scope.launchSafe { session.setMode(mode) }
+            RadioDialogOption(HematText.name(mode), mode == session.mode, HematText.about(mode)) {
+                scope.launchSafe {
+                    session.setMode(mode)
+                    ScreenMirrorSettings.viewMode = mode
+                }
             }
         },
         onDismissRequest = { quality = false },
@@ -212,12 +215,12 @@ private fun MirrorToolbar(session: ScreenMirrorSession, control: () -> Unit, exp
             val highDefinition = session.mode == ScreenMirrorMode.HD
             PIconButton(
                 if (highDefinition) UiRes.drawable.screen_hd else UiRes.drawable.screen_smooth,
-                contentDescription = if (highDefinition) hd else smooth,
+                contentDescription = "${HematText.quality}: ${HematText.name(session.mode)}",
             ) { quality = true }
             val dim = dimmed(session)
             PIconButton(
                 UiRes.drawable.sun_moon,
-                contentDescription = stringResource(if (dim) Res.string.mirror_undim else Res.string.mirror_dim),
+                contentDescription = if (dim) HematText.undim else HematText.dim,
             ) { ScreenMirrorSettings.setDim(!dim) }
             PIconButton(UiRes.drawable.fullscreen, contentDescription = stringResource(Res.string.fullscreen), click = expand)
         }

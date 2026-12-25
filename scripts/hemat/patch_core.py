@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""PlainApp Hemat's change to plain-core, made in cargo's own checkout before the build.
+"""PlainApp Hemat's changes to plain-core, made in cargo's own checkout before the build.
+
+Screen sharing: two more qualities, SUPER and ULTRA, for slow networks (ScreenMirrorMode.kt has them too).
 
 Paired devices are pinged every 20 seconds for as long as the process lives, also when nobody uses the app.
 pace.rs makes that every 5 minutes while the app is not on the screen, and a device that is away is tried
 less and less often.
 
-Each change names the exact text it replaces. If upstream has moved it, nothing is written and the script
-ends with an error: the app is then built without the change (see .github/workflows/hemat-apk.yml).
+Each change names the exact text it replaces. If upstream has moved it, that change is left out: without the
+qualities the viewer falls back to Data Saver, and without the pace the script ends with an error, for the app
+to be built without it (see .github/workflows/hemat-apk.yml).
 Usage: patch_core.py [plain-core folder]   (default: the one Cargo.lock names, as cargo checked it out)
 """
 import json, os, shutil, subprocess, sys
@@ -14,7 +17,22 @@ import json, os, shutil, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PEERS = "plain-rs/src/features/services/peers/"
 
-FIXES = {
+MIRROR = "plain-server/src/graphql/resolvers/screen_mirror/"
+
+QUALITIES = {
+    MIRROR + "mod.rs": [
+        ("    Hd,\n    Smooth,\n}\n", "    Hd,\n    Smooth,\n    Super,\n    Ultra,\n}\n"),
+        ("            \"SMOOTH\" => Self::Smooth,\n",
+         "            \"SMOOTH\" => Self::Smooth,\n            \"SUPER\" => Self::Super,\n            \"ULTRA\" => Self::Ultra,\n"),
+        ("            Self::Smooth => \"SMOOTH\",\n",
+         "            Self::Smooth => \"SMOOTH\",\n            Self::Super => \"SUPER\",\n            Self::Ultra => \"ULTRA\",\n"),
+    ],
+    MIRROR + "mutation.rs": [
+        ("if mode==ScreenMirrorMode::Smooth {720}else{1080}", "if mode==ScreenMirrorMode::Hd {1080}else{720}"),
+    ],
+}
+
+PACE = {
     PEERS + "mod.rs": [
         ("pub mod management;\n", "pub mod management;\n\npub mod pace;\n"),
     ],
@@ -73,9 +91,10 @@ def checkout():
     return os.path.dirname(os.path.dirname(found[0]))
 
 
-def main(core):
+def patch(core, changes):
+    """all of them or none"""
     done = {}
-    for rel, fixes in FIXES.items():
+    for rel, fixes in changes.items():
         path = os.path.join(core, *rel.split("/"))
         with open(path, encoding="utf-8") as f:
             text = f.read()
@@ -83,14 +102,24 @@ def main(core):
             if new in text:
                 continue
             if text.count(old) != 1:
-                sys.exit(f"{rel}: expected 1 of {old.strip()[:80]!r}, found {text.count(old)}; plain-core changed, update scripts/hemat/patch_core.py")
+                raise LookupError(f"{rel}: expected 1 of {old.strip()[:80]!r}, found {text.count(old)}; plain-core changed, update scripts/hemat/patch_core.py")
             text = text.replace(old, new)
         done[path] = text
-    # all or nothing
     for path, text in done.items():
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
         print(f"patched {os.path.relpath(path, core)}")
+
+
+def main(core):
+    try:
+        patch(core, QUALITIES)
+    except (LookupError, OSError) as e:
+        print(f"::warning::only the first two screen sharing qualities in this build: {e}")
+    try:
+        patch(core, PACE)
+    except (LookupError, OSError) as e:
+        sys.exit(str(e))
     shutil.copyfile(os.path.join(HERE, "pace.rs"), os.path.join(core, *PEERS.split("/"), "pace.rs"))
     print(f"added {PEERS}pace.rs in {core}")
 

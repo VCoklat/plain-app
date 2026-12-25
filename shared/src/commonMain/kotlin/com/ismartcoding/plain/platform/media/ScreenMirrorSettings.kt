@@ -1,5 +1,6 @@
 package com.ismartcoding.plain.platform.media
 
+import com.ismartcoding.plain.features.screenmirror.ScreenMirrorMode
 import com.ismartcoding.plain.lib.screenmirror.ScreenMirrorProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,6 +12,10 @@ internal expect fun writeScreenMirrorFps(fps: Int)
 internal expect fun readScreenMirrorFlag(key: String): Boolean
 
 internal expect fun writeScreenMirrorFlag(key: String, value: Boolean)
+
+internal expect fun readScreenMirrorWord(key: String): String
+
+internal expect fun writeScreenMirrorWord(key: String, value: String)
 
 /** This phone's own limit for screen sharing. 0 means automatic. */
 object ScreenMirrorSettings {
@@ -31,6 +36,7 @@ object ScreenMirrorSettings {
     private const val ULTRA = "ultra"
     private const val DIM = "dim"
     private const val DIM_CHOSEN = "dim_chosen"
+    private const val VIEW_MODE = "view_mode"
 
     private val screenOffState by lazy { MutableStateFlow(readScreenMirrorFlag(SCREEN_OFF)) }
     private val superSaverState by lazy { MutableStateFlow(readScreenMirrorFlag(SUPER_SAVER)) }
@@ -49,6 +55,11 @@ object ScreenMirrorSettings {
 
     /** While viewing another phone: this one's own screen dimmed. Null until chosen, then Data Saver dims it. */
     val dim: StateFlow<Boolean?> get() = dimState
+
+    /** The quality this phone last chose while viewing another one; the first time, Data Saver. */
+    var viewMode: ScreenMirrorMode
+        get() = ScreenMirrorMode.entries.firstOrNull { it.name == readScreenMirrorWord(VIEW_MODE) } ?: ScreenMirrorMode.SMOOTH
+        set(value) = writeScreenMirrorWord(VIEW_MODE, value.name)
 
     fun setUltra(value: Boolean) {
         writeScreenMirrorFlag(ULTRA, value)
