@@ -51,6 +51,17 @@ jobs:
           echo "ANDROID_STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
 
+      # Fewer pings to paired devices while the app is not on the screen. When upstream has moved the
+      # code that this changes, the APKs are built without it.
+      - name: Rest the connections to paired devices
+        run: |
+          cargo fetch --locked --manifest-path plain-rs/Cargo.toml
+          if python3 scripts/hemat/patch_core.py; then
+            echo "RUSTFLAGS=--cfg hemat_core" >> "$GITHUB_ENV"
+          else
+            echo "::warning::scripts/hemat/patch_core.py no longer fits plain-core: this build pings as often as the original"
+          fi
+
       - name: Build APKs
         run: |
           sed -i 's#>PlainApp<#>PlainApp Hemat<#' app/src/main/res/values/strings.xml shared/src/androidMain/res/values/strings.xml
