@@ -137,8 +137,9 @@ class MediaCodecVideoEncoder(
     }
 
     fun createFormat(mime: String): MediaFormat = MediaFormat.createVideoFormat(mime, width, height).apply {
-        if (Build.VERSION.SDK_INT >= 29 && mime == MediaFormat.MIMETYPE_VIDEO_HEVC) {
-            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+        // Zero is the default, but a B frame would make every picture wait for the next one.
+        if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+        if (mime == MediaFormat.MIMETYPE_VIDEO_HEVC) {
             setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain)
         }
         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)

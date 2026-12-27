@@ -12,9 +12,21 @@ object MdnsMulticastHost {
     private val closed = linkedSetOf<String>()
     private var receiverActive = false
 
+    /** The app is off the screen and its user would rather save battery than be found: only the DLNA receiver still listens. */
+    private var resting = false
+
+    private fun needed() = receiverActive || active.isNotEmpty() && !resting
+
+    fun setResting(value: Boolean) = lock.withLock {
+        if (resting == value) return@withLock
+        resting = value
+        setMdnsMulticastPermission(needed())
+        Unit
+    }
+
     internal fun setDlnaReceiverActive(enabled: Boolean): Boolean = lock.withLock {
         if (receiverActive == enabled) return@withLock true
-        if ((!enabled && active.isNotEmpty()) || setMdnsMulticastPermission(enabled)) {
+        if ((!enabled && active.isNotEmpty() && !resting) || setMdnsMulticastPermission(enabled)) {
             receiverActive = enabled
             true
         } else {
@@ -29,7 +41,7 @@ object MdnsMulticastHost {
         val acquire = request.acquire
         if (acquire) {
             if (lease in closed) return@withLock hostResult(false)
-            val acquired = setMdnsMulticastPermission(true)
+            val acquired = resting || setMdnsMulticastPermission(true)
             if (acquired) active.add(lease)
             hostResult(acquired)
         } else {

@@ -46,7 +46,9 @@ internal actual suspend fun readHttpResource(resource: com.ismartcoding.plain.mo
 private suspend fun executeHttpRequest(request: Request, tlsCertificateSha256: String?): GraphqlHttpResponse = suspendCancellableCoroutine { continuation ->
     val client = if (tlsCertificateSha256 == null) peerHttpClient else {
         peerResourceHttpClient(com.ismartcoding.plain.models.ManagedResource(request.url.toString(), tlsCertificateSha256))
-            .newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
+            .newBuilder().callTimeout(30, TimeUnit.SECONDS)
+            // What changes something on the other phone must not be sent twice.
+            .retryOnConnectionFailure(request.method == "GET").build()
     }
     val call = client.newCall(request)
     continuation.invokeOnCancellation { call.cancel() }

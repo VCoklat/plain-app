@@ -9,6 +9,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -227,24 +230,47 @@ private fun MirrorToolbar(session: ScreenMirrorSession, control: () -> Unit, exp
     }
 }
 
+/** Less than this is a finger that rests, not one that moves: in pixels of this screen. */
+private const val TOUCH_STEP = 0.5f
+
+/** A finger on the picture, as the other phone knows it. */
+private class MirrorFinger(val slot: Int, var sent: Offset)
+
+/** Every finger counts, so two of them can zoom (the other phone needs Shizuku for that). */
 private fun Modifier.mirrorTouches(session: ScreenMirrorSession) = pointerInput(session) {
     awaitEachGesture {
-        val down = awaitFirstDown()
-        var pointer = down
-        fun send(action: Int) {
-            session.send(touchFrame(action, down.id.value.toInt(), pointer.position.x / size.width, pointer.position.y / size.height))
+        val fingers = linkedMapOf<PointerId, MirrorFinger>()
+        fun send(action: Int, finger: MirrorFinger, at: Offset) {
+            finger.sent = at
+            session.send(touchFrame(action, finger.slot, at.x / size.width, at.y / size.height))
+        }
+        fun press(change: PointerInputChange) {
+            val slot = (0..15).firstOrNull { free -> fingers.values.none { it.slot == free } } ?: return
+            val finger = MirrorFinger(slot, change.position)
+            fingers[change.id] = finger
+            send(0, finger, change.position)
         }
         try {
-            send(0)
-            down.consume()
-            while (true) {
-                pointer = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                pointer.consume()
-                if (!pointer.pressed) break
-                if (pointer.position != pointer.previousPosition) send(1)
+            val first = awaitFirstDown()
+            press(first)
+            first.consume()
+            while (fingers.isNotEmpty()) {
+                for (change in awaitPointerEvent().changes) {
+                    val finger = fingers[change.id]
+                    when {
+                        finger == null -> if (change.pressed && !change.previousPressed) press(change)
+                        !change.pressed -> {
+                            fingers.remove(change.id)
+                            send(2, finger, change.position)
+                        }
+                        // Against the place that was sent, so that a slow drag adds up.
+                        (change.position - finger.sent).getDistance() >= TOUCH_STEP -> send(1, finger, change.position)
+                    }
+                    change.consume()
+                }
             }
         } finally {
-            send(if (pointer.pressed) 3 else 2)
+            for (finger in fingers.values) send(3, finger, finger.sent)
         }
     }
 }

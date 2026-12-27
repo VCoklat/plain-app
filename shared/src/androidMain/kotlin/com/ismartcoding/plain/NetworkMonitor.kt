@@ -6,13 +6,34 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import com.ismartcoding.plain.lib.coIO
+import com.ismartcoding.plain.lib.logcat.LogCat
 import com.ismartcoding.plain.platform.network.NetworkEvents
 import com.ismartcoding.plain.platform.network.NetworkInterfaceFacts
 import com.ismartcoding.plain.platform.network.networkType
+import com.ismartcoding.plain.rust.graphql.forgetPeerConnections
+import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
 
 object NetworkMonitor {
     private val networks = ConcurrentHashMap.newKeySet<Network>()
+
+    /** The network in use and this phone's addresses there; only the default callback, which is not concurrent, sets it. */
+    private var route: Pair<Network, Set<InetAddress>>? = null
+
+    private fun onRoute(next: Pair<Network, Set<InetAddress>>?) {
+        if (next == route) return
+        val first = route == null
+        route = next
+        if (first) return
+        coIO {
+            try {
+                forgetPeerConnections()
+            } catch (error: Exception) {
+                LogCat.e("Forget peer connections", error)
+            }
+        }
+    }
 
     fun init(context: Context) {
         val cm = context.getSystemService(
@@ -26,6 +47,7 @@ object NetworkMonitor {
             }
 
             override fun onLost(network: Network) {
+                onRoute(null)
                 NetworkEvents.changed()
             }
 
@@ -33,6 +55,7 @@ object NetworkMonitor {
             // renewal or reconnect without a full disconnect). onAvailable/onLost
             // do not cover this case, so the address bar would otherwise go stale.
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                onRoute(network to linkProperties.linkAddresses.map { it.address }.toSet())
                 NetworkEvents.changed()
             }
         }

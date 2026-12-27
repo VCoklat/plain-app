@@ -52,6 +52,8 @@ class ScreenMirrorPipeline(
         // Picture size while the screen keeps changing, when following motion.
         private const val MOVING_SCALE_PERCENT = 75
         private const val ADAPT_PERIOD_MS = 1_000L
+        private const val AUDIO_BITRATE = 64_000
+        private const val SAVER_AUDIO_BITRATE = 32_000
         // Without a viewer the pipeline rests: this long after sharing starts, time to open the viewer...
         private const val FIRST_VIEWER_MS = 60_000L
         // ... and this long after the last one left. A lost connection is mostly back sooner.
@@ -108,14 +110,12 @@ class ScreenMirrorPipeline(
 
     private var videoEncoder: MediaCodecVideoEncoder? = null
     private var audioEncoder: MediaCodecAudioEncoder? = null
+    private var audioSaver = false
     private var virtualDisplay: VirtualDisplay? = null
     private val lowEndPolicy = LowEndPolicy()
 
     @Volatile
     private var cachedConfig: ByteArray? = null
-
-    @Volatile
-    private var cachedKeyFrame: ByteArray? = null
 
     @Volatile
     private var pendingConfigBroadcast: ByteArray? = null
@@ -142,10 +142,8 @@ class ScreenMirrorPipeline(
     fun getScreenMirrorVideoCodec(): ScreenMirrorVideoCodec? {
         val config = cachedConfig ?: return null
 
-        return ScreenMirrorVideoCodec(
-            annexB = Base64.encode(config),
-            keyFrame = cachedKeyFrame?.let { Base64.encode(it) },
-        )
+        // Without a picture: no viewer asks for one here, and it is hundreds of kilobytes.
+        return ScreenMirrorVideoCodec(annexB = Base64.encode(config))
     }
 
     @OptIn(ExperimentalEncodingApi::class)
@@ -209,7 +207,6 @@ class ScreenMirrorPipeline(
         } catch (_: Exception) {
         }
         videoEncoder = null
-        cachedKeyFrame = null
         stopAudio()
     }
 
@@ -407,8 +404,16 @@ class ScreenMirrorPipeline(
     }
 
     fun startAudio() {
-        if (resting || audioEncoder != null || !isQPlus() || !Permission.RECORD_AUDIO.isGranted()) return
-        audioEncoder = MediaCodecAudioEncoder(projection).apply {
+        if (resting || !isQPlus() || !Permission.RECORD_AUDIO.isGranted()) return
+        val saver = profile.saver
+        if (audioEncoder != null) {
+            if (audioSaver == saver) return
+            stopAudio()
+        }
+        audioSaver = saver
+        // Stereo in both: every viewer is set up for two channels.
+        val bitrate = if (saver) SAVER_AUDIO_BITRATE else AUDIO_BITRATE
+        audioEncoder = MediaCodecAudioEncoder(projection, bitrateBps = bitrate).apply {
             onEncoded = { opus, pts ->
                 val packet = VideoPacket.encode(audioFrameId++, pts, VideoPacket.FLAG_AUDIO, opus)
                 RustHostReports.screenMirrorAudio(packet)
@@ -433,18 +438,14 @@ class ScreenMirrorPipeline(
                 // Viewers that have the same one need no round trip: they go on with the next key frame.
                 val known = configBytes.contentEquals(cachedConfig)
                 cachedConfig = configBytes
-                cachedKeyFrame = null
                 LogCat.d("$TAG: cached annex-B config ${configBytes.size}B")
                 if (!known) pendingConfigBroadcast = configBytes
             }
             it.onEncoded = onEncoded@{ nalu, isKey, pts ->
                 synchronized(adapter) { adapter.onFrame(nalu.size, isKey) }
-                if (isKey) {
-                    cachedKeyFrame = nalu
-                    if (pendingConfigBroadcast != null) {
-                        broadcastConfig()
-                        pendingConfigBroadcast = null
-                    }
+                if (isKey && pendingConfigBroadcast != null) {
+                    broadcastConfig()
+                    pendingConfigBroadcast = null
                 }
                 val packet = videoStream.packet(
                     timestamp = pts,

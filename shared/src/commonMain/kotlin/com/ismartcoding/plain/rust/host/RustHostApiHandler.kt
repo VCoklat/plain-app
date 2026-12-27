@@ -68,12 +68,15 @@ internal fun CoroutineScope.launchHostRequest(method: String, block: suspend Cor
 internal val realtimeHostMethods = setOf(
     "systemScreenMirrorControls", "systemScreenMirrorResetTouch", "systemScreenMirrorState",
     "systemRequestScreenMirrorKeyFrame", "systemScreenMirrorLine",
+    // Asked before every touch.
+    "systemCapabilities",
     "systemCameraControls", "systemSetCameraZoom", "systemSetCameraTorch", "systemRequestCameraKeyFrame",
 )
 
 internal object RustHostApiHandler {
-    private val generalRequests = Channel<RustHostRequest>(32)
-    private val realtimeRequests = Channel<RustHostRequest>(64)
+    // The core has no more than a few dozen requests open. Without a limit here, one kind never holds up the other.
+    private val generalRequests = Channel<RustHostRequest>(Channel.UNLIMITED)
+    private val realtimeRequests = Channel<RustHostRequest>(Channel.UNLIMITED)
 
     fun start(scope: CoroutineScope) {
         scope.launch {

@@ -213,6 +213,38 @@ class ScreenMirrorSessionTest {
     }
 
     @Test
+    fun controlQueueKeepsOnlyTheNewestPlaceOfEachFinger() {
+        val queue = MirrorControlQueue()
+        for (finger in 0..1) assertTrue(queue.offer(touchFrame(0, finger, 0f, 0f)))
+        for (step in 1..100) for (finger in 0..1) assertTrue(queue.offer(touchFrame(1, finger, step / 100f, finger.toFloat())))
+        assertTrue(queue.offer(touchFrame(2, 0, 1f, 0f)))
+        assertTrue(queue.offer(touchFrame(1, 1, .5f, 1f)))
+        val batch = checkNotNull(queue.pollBatch())
+        assertNull(queue.pollBatch())
+        val records = batch.drop(4).chunked(8).map { it[0].toInt() to it[1].toInt() }
+        // A move after a finger went up is not put before it.
+        assertEquals(listOf(0 to 0, 0 to 1, 1 to 0, 1 to 1, 2 to 0, 1 to 1), records)
+    }
+
+    @Test
+    fun movesArePacedButAFingerThatGoesUpIsNot() = runTest {
+        val clock = testScheduler.timeSource
+        val start = clock.markNow()
+        val queue = MirrorControlQueue(clock = clock)
+        queue.offer(touchFrame(1, 0, .1f, 0f))
+        queue.nextBatch()
+        assertEquals(0, start.elapsedNow().inWholeMilliseconds)
+        queue.offer(touchFrame(1, 0, .2f, 0f))
+        launch { delay(5); queue.offer(touchFrame(1, 0, .3f, 0f)) }
+        assertContentEquals(touchFrame(1, 0, .3f, 0f), queue.nextBatch())
+        assertEquals(16, start.elapsedNow().inWholeMilliseconds)
+        queue.offer(touchFrame(1, 0, .4f, 0f))
+        launch { delay(5); queue.offer(touchFrame(2, 0, .4f, 0f)) }
+        assertEquals(2, queue.nextBatch()[1].toInt())
+        assertEquals(21, start.elapsedNow().inWholeMilliseconds)
+    }
+
+    @Test
     fun inBandConfigKeyFrameDecodesImmediatelyAndHandlesResizeWithoutExtraKeyFrameRequest() = runTest {
         val watcher = launch { session.watch() }
         running(true)

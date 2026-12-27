@@ -124,6 +124,14 @@ private fun ScreenMirrorFpsCard() {
             subtitle = HematText.followMotionDescription,
             action = { PSwitch(checked = followMotion, onCheckedChange = { ScreenMirrorSettings.setFollowMotion(it) }) },
         )
+        val restDiscovery = ScreenMirrorSettings.restDiscovery.collectAsStateValue()
+        PListItem(
+            modifier = Modifier.clickable { ScreenMirrorSettings.setRestDiscovery(!restDiscovery) },
+            title = HematText.restDiscovery,
+            subtitle = HematText.restDiscoveryDescription,
+            action = { PSwitch(checked = restDiscovery, onCheckedChange = { ScreenMirrorSettings.setRestDiscovery(it) }) },
+        )
+        PListItem(title = HematText.pinch, subtitle = HematText.pinchDescription)
     }
     if (editing) TextFieldDialog(
         title = HematText.fps,

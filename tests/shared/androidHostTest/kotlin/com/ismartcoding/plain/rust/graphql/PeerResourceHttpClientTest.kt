@@ -57,6 +57,10 @@ class PeerResourceHttpClientTest {
 
         val resourceClient = peerResourceHttpClient(first)
         assertSame(resourceClient, peerResourceHttpClient(second))
+        assertTrue(resourceClient.retryOnConnectionFailure)
+        assertFalse(peerHttpClient.retryOnConnectionFailure)
+        forgetPeerConnections()
+        assertSame(resourceClient, peerResourceHttpClient(second))
         assertNotSame(resourceClient, peerResourceHttpClient(second.copy(tlsCertificateSha256 = "0".repeat(64))))
         assertNotSame(resourceClient, peerResourceHttpClient(second.copy(url = "https://127.0.0.1:9443/fs?id=second")))
     }

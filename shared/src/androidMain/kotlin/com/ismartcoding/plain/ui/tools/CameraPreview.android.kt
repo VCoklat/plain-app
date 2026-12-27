@@ -17,11 +17,21 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import java.io.DataInputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
-private const val DECODE_WAIT_US = 20_000L
+private const val DECODE_WAIT_US = 10_000L
+private const val FIRST_PICTURE_MS = 200L
+
+/** What the fingers do waits where only the newest place counts, not in here. */
+private const val CONTROL_BUFFER_BYTES = 4096
 
 internal actual fun openVideoPipe(): VideoPipe = object : VideoPipe {
-    private val sockets = ParcelFileDescriptor.createSocketPair()
+    private val sockets = ParcelFileDescriptor.createSocketPair().also {
+        // This end only sends controls; the pictures come from the other one.
+        Os.setsockoptInt(it[0].fileDescriptor, OsConstants.SOL_SOCKET, OsConstants.SO_SNDBUF, CONTROL_BUFFER_BYTES)
+    }
     private val input = DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(sockets[0]))
     override val writer get() = sockets[1].fd
     override fun readFully(bytes: ByteArray, count: Int) = input.readFully(bytes, 0, count)
@@ -36,13 +46,72 @@ internal actual fun openVideoPipe(): VideoPipe = object : VideoPipe {
     }
 }
 
+/**
+ * Shows what [codec] has decoded, on a thread of its own: whoever reads the connection does not wait for a picture,
+ * and the sound that comes after it does not either.
+ */
+private class DecoderOutput(private val codec: MediaCodec, private val onSize: (Int, Int) -> Unit) : AutoCloseable {
+    @Volatile private var closed = false
+    @Volatile private var failure: Exception? = null
+    @Volatile private var hasShown = false
+    private val first = CountDownLatch(1)
+    private val thread = thread(name = "VideoOutput") {
+        try {
+            while (!closed) showNewest()
+        } catch (error: Exception) {
+            if (!closed) failure = error
+        } finally {
+            first.countDown()
+        }
+    }
+
+    private fun showNewest() {
+        val info = MediaCodec.BufferInfo()
+        var latest = -1
+        var timeoutUs = DECODE_WAIT_US
+        while (true) {
+            val output = codec.dequeueOutputBuffer(info, timeoutUs)
+            if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                val format = codec.outputFormat
+                onSize(format.visibleDimension("left", "right", MediaFormat.KEY_WIDTH),
+                    format.visibleDimension("top", "bottom", MediaFormat.KEY_HEIGHT))
+                continue
+            }
+            if (output < 0) break
+            if (latest >= 0) codec.releaseOutputBuffer(latest, false)
+            latest = output
+            timeoutUs = 0
+        }
+        if (latest < 0) return
+        codec.releaseOutputBuffer(latest, true)
+        hasShown = true
+        first.countDown()
+    }
+
+    fun check() {
+        failure?.let { throw IllegalStateException("Video decoder failed", it) }
+    }
+
+    /** Whether there is a picture. The first may be the only one for long, on a still screen: that one is waited for. */
+    fun shown(): Boolean {
+        val shown = first.await(FIRST_PICTURE_MS, TimeUnit.MILLISECONDS)
+        check()
+        return shown && hasShown
+    }
+
+    override fun close() {
+        closed = true
+        thread.join()
+    }
+}
+
 @Composable
 internal actual fun VideoSurface(width: Dp, height: Dp, turns: Int, direct: Boolean, onSize: (Int, Int) -> Unit, play: suspend (VideoDecoder) -> Unit) {
     val content: AndroidExternalSurfaceScope.() -> Unit = {
         onSurface { surface, _, _ ->
             var owned: MediaCodec? = null
+            var output: DecoderOutput? = null
             try {
-                val info = MediaCodec.BufferInfo()
                 var pts = 0L
                 play(VideoDecoder { bytes, size ->
                     val codec = owned ?: MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).also {
@@ -56,32 +125,18 @@ internal actual fun VideoSurface(width: Dp, height: Dp, turns: Int, direct: Bool
                         it.configure(format, surface, null, 0)
                         it.start()
                     }
+                    val shows = output ?: DecoderOutput(codec, onSize).also { output = it }
+                    shows.check()
                     val index = codec.dequeueInputBuffer(500_000)
                     check(index >= 0)
                     checkNotNull(codec.getInputBuffer(index)).put(bytes, 0, size)
                     codec.queueInputBuffer(index, 0, size, pts, 0)
                     pts += 33_333
-                    // Wait a moment for this frame, so it does not sit in the decoder until the next
-                    // one arrives, and show only the newest picture when several are ready.
-                    var latest = -1
-                    var timeoutUs = DECODE_WAIT_US
-                    while (true) {
-                        val output = codec.dequeueOutputBuffer(info, timeoutUs)
-                        if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                            val format = codec.outputFormat
-                            onSize(format.visibleDimension("left", "right", MediaFormat.KEY_WIDTH),
-                                format.visibleDimension("top", "bottom", MediaFormat.KEY_HEIGHT))
-                            continue
-                        }
-                        if (output < 0) break
-                        if (latest >= 0) codec.releaseOutputBuffer(latest, false)
-                        latest = output
-                        timeoutUs = 0
-                    }
-                    if (latest >= 0) codec.releaseOutputBuffer(latest, true)
-                    latest >= 0
+                    shows.shown()
                 })
             } finally {
+                // The codec goes only after nobody waits for its pictures any more.
+                output?.close()
                 owned?.release()
             }
         }

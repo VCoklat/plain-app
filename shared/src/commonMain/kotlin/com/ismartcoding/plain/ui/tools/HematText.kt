@@ -53,6 +53,16 @@ internal object HematText {
         "Less heat while scrolling or playing video; full size again when still",
         "Tidak cepat panas saat menggulir atau memutar video; kembali tajam saat diam",
     )
+    val restDiscovery get() = say("Rest discovery in the background", "Istirahatkan penemuan perangkat")
+    val restDiscoveryDescription get() = say(
+        "Saves battery on Wi-Fi. While the app is off the screen, other devices may not find this phone",
+        "Hemat baterai saat memakai Wi-Fi. Selama aplikasi tidak di layar, HP ini bisa sulit ditemukan perangkat lain",
+    )
+    val pinch get() = say("Zoom with two fingers", "Zoom dengan dua jari")
+    val pinchDescription get() = say(
+        "Works when this phone is controlled through Shizuku. Accessibility knows only one finger",
+        "Bisa jika HP ini dikendalikan lewat Shizuku. Lewat aksesibilitas hanya satu jari",
+    )
     val dim get() = say("Dim this screen", "Redupkan layar ini")
     val undim get() = say("Normal brightness", "Kecerahan biasa")
 }

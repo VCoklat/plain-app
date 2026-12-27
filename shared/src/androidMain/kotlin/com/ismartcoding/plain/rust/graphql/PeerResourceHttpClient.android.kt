@@ -41,7 +41,8 @@ private fun createPeerResourceHttpClient(origin: PinnedOrigin, imageRequests: Bo
         .hostnameVerifier { hostname, _ -> hostname == origin.host }
         .followRedirects(false)
         .followSslRedirects(false)
-        .retryOnConnectionFailure(false)
+        // Only for GET: a kept connection may be gone. Whoever sends anything else turns this off.
+        .retryOnConnectionFailure(true)
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 }
@@ -58,6 +59,13 @@ internal fun peerResourceHttpClient(resource: ManagedResource): OkHttpClient {
             createPeerResourceHttpClient(origin)
         }
     }
+}
+
+/** The phone is on another network: connections kept from the last one lead nowhere. */
+internal fun forgetPeerConnections() {
+    val clients = synchronized(imageClients) { imageClients.values.toList() } +
+        synchronized(resourceClients) { resourceClients.values.toList() } + peerHttpClient
+    for (client in clients) client.connectionPool.evictAll()
 }
 
 internal fun peerImageHttpClient(resource: ManagedResource): OkHttpClient {

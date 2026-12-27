@@ -37,12 +37,18 @@ object ScreenMirrorSettings {
     private const val DIM = "dim"
     private const val DIM_CHOSEN = "dim_chosen"
     private const val VIEW_MODE = "view_mode"
+    private const val REST_DISCOVERY = "rest_discovery"
 
     private val screenOffState by lazy { MutableStateFlow(readScreenMirrorFlag(SCREEN_OFF)) }
     private val superSaverState by lazy { MutableStateFlow(readScreenMirrorFlag(SUPER_SAVER)) }
     private val followMotionState by lazy { MutableStateFlow(readScreenMirrorFlag(FOLLOW_MOTION)) }
     private val ultraState by lazy { MutableStateFlow(readScreenMirrorFlag(ULTRA)) }
     private val dimState by lazy { MutableStateFlow(if (readScreenMirrorFlag(DIM_CHOSEN)) readScreenMirrorFlag(DIM) else null) }
+
+    private val restDiscoveryState by lazy { MutableStateFlow(readScreenMirrorFlag(REST_DISCOVERY)) }
+
+    /** Off the screen this phone does not listen for others that look for it. */
+    val restDiscovery: StateFlow<Boolean> get() = restDiscoveryState
 
     val superSaver: StateFlow<Boolean> get() = superSaverState
     val followMotion: StateFlow<Boolean> get() = followMotionState
@@ -75,6 +81,12 @@ object ScreenMirrorSettings {
     fun setScreenOff(value: Boolean) {
         writeScreenMirrorFlag(SCREEN_OFF, value)
         screenOffState.value = value
+    }
+
+    /** Takes effect the next time the app leaves the screen. */
+    fun setRestDiscovery(value: Boolean) {
+        writeScreenMirrorFlag(REST_DISCOVERY, value)
+        restDiscoveryState.value = value
     }
 
     fun setSuperSaver(value: Boolean) {

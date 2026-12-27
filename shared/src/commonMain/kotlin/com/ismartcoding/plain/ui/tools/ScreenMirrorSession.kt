@@ -20,6 +20,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 import kotlin.io.encoding.Base64
 import kotlin.math.roundToInt
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 internal const val MIRROR_FRAME_LIMIT = 4 * 1024 * 1024
 
@@ -32,18 +36,30 @@ internal interface MirrorAudio : AutoCloseable {
 
 internal expect fun openMirrorAudio(): MirrorAudio
 
-internal class MirrorControlQueue(private val maxPending: Int = 64) {
+/**
+ * What the fingers do, on its way to the other phone. Of a finger that keeps moving only the newest place counts,
+ * and moves leave at most once every [MOVE_INTERVAL]; anything else leaves at once, with the moves before it.
+ */
+internal class MirrorControlQueue(
+    private val maxPending: Int = 64,
+    private val clock: TimeSource = TimeSource.Monotonic,
+) {
+    private var lastSent: TimeMark? = null
     private val lock = PlatformLock()
     private val pending = ArrayList<ByteArray>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
     fun offer(bytes: ByteArray): Boolean {
         val accepted = lock.withLock {
-            if (isSingleTouchMove(bytes) && pending.isNotEmpty()) {
-                val tail = pending.last()
-                if (isSingleTouchMove(tail) && tail[5] == bytes[5]) {
-                    bytes.copyInto(tail, 4, 4, 12)
-                    return@withLock true
+            if (isSingleTouchMove(bytes)) {
+                // Fingers take turns: look back past the others' moves, but never past anything else.
+                for (index in pending.indices.reversed()) {
+                    val earlier = pending[index]
+                    if (!isSingleTouchMove(earlier)) break
+                    if (earlier[5] == bytes[5]) {
+                        bytes.copyInto(earlier, 4, 4, 12)
+                        return@withLock true
+                    }
                 }
             }
             if (pending.size >= maxPending) {
@@ -78,8 +94,22 @@ internal class MirrorControlQueue(private val maxPending: Int = 64) {
 
     suspend fun nextBatch(): ByteArray {
         while (true) {
-            pollBatch()?.let { return it }
-            wake.receive()
+            val wait = lock.withLock {
+                when {
+                    pending.isEmpty() -> null
+                    pending.all(::isSingleTouchMove) -> lastSent?.let { MOVE_INTERVAL - it.elapsedNow() } ?: Duration.ZERO
+                    else -> Duration.ZERO
+                }
+            }
+            when {
+                wait == null -> wake.receive()
+                // A finger that goes down or up ends the wait.
+                wait > Duration.ZERO -> withTimeoutOrNull(wait) { wake.receive() }
+                else -> pollBatch()?.let {
+                    lastSent = clock.markNow()
+                    return it
+                }
+            }
         }
     }
 
@@ -89,6 +119,7 @@ internal class MirrorControlQueue(private val maxPending: Int = 64) {
         private const val TOUCH_MAGIC: Byte = 0x54
         private const val TOUCH_ACTION_MOVE: Byte = 1
         private const val MAX_TOUCH_BATCH = 16
+        val MOVE_INTERVAL = 16.milliseconds
 
         private fun isSingleTouch(bytes: ByteArray): Boolean =
             bytes.size == 12 && bytes[0] == TOUCH_MAGIC && bytes[1] == 1.toByte()

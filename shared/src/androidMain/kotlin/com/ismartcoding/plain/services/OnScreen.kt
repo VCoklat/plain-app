@@ -5,6 +5,9 @@ import android.app.Application
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import com.ismartcoding.plain.lib.logcat.LogCat
+import com.ismartcoding.plain.platform.media.ScreenMirrorSettings
+import com.ismartcoding.plain.rust.host.network.MdnsMulticastHost
 import com.ismartcoding.plain.rust.native.RustNativeBindings
 
 /**
@@ -32,6 +35,11 @@ object OnScreen : Application.ActivityLifecycleCallbacks {
         if (on == told) return
         told = on
         RustNativeBindings.setOnScreen(on)
+        try {
+            MdnsMulticastHost.setResting(!on && ScreenMirrorSettings.restDiscovery.value)
+        } catch (error: Exception) {
+            LogCat.e("Multicast while off the screen", error)
+        }
     }
 
     override fun onActivityStarted(activity: Activity) {
