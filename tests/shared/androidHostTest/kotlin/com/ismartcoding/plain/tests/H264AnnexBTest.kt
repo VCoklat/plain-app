@@ -138,4 +138,21 @@ class H264AnnexBTest {
         assertArrayEquals(b(0, 0, 0, 1, 0x68, 0xCE, 0x38, 0x80),
             out.copyOfRange(sps.size, out.size))
     }
+
+    @Test
+    fun `extractParameterSets extracts SPS and PPS before IDR slice`() {
+        val sps = b(0x67, 0x42, 0xC0, 0x1E)
+        val pps = b(0x68, 0xCE, 0x38, 0x80)
+        val idr = b(0x65, 0x88, 0x80, 0x40, 0x00, 0x00, 0x01, 0x7F)
+        val accessUnit = annexBOf(b(0x09, 0xF0), sps, pps, idr)
+        val extracted = H264AnnexB.extractParameterSets(accessUnit, accessUnit.size)
+        assertArrayEquals(H264AnnexB.joinSpsPps(sps, pps), extracted)
+    }
+
+    @Test
+    fun `extractParameterSets returns null when SPS or PPS is missing`() {
+        val idrOnly = annexBOf(b(0x65, 0x88, 0x80, 0x40))
+        assertEquals(null, H264AnnexB.extractParameterSets(idrOnly))
+        assertEquals(null, H264AnnexB.extractParameterSets(b(1, 2, 3)))
+    }
 }

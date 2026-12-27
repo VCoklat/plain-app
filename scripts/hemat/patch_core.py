@@ -103,6 +103,57 @@ PACE = {
     ],
 }
 
+SUBSCRIPTION_PACE = {
+    PEERS + "subscriptions.rs": [
+        ("""        let mut heartbeat = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_secs(20),
+            Duration::from_secs(20),
+        );
+        let mut pong_deadline = None;
+""", """        let mut pace = super::pace::Pace::new(&self.state);
+        let mut heartbeat = pace.heartbeat();
+        let mut pong_deadline = None;
+"""),
+        ("""                _ = heartbeat.tick() => {
+""", """                pings = pace.changed() => {
+                    heartbeat = pings;
+                    continue;
+                },
+                _ = heartbeat.tick() => {
+"""),
+    ],
+}
+
+NODELAY = {
+    "plain-server/src/http/listeners/mod.rs": [
+        ("plain_libs::axum::serve(http, app)", "plain_libs::axum::serve(http, app).tcp_nodelay(true)"),
+    ],
+    "plain-server/src/native/sockets.rs": [
+        ("        path == \"/screen\",\n        Some(plain_libs::tokio_tungstenite::Connector::Rustls(",
+         "        true,\n        Some(plain_libs::tokio_tungstenite::Connector::Rustls("),
+    ],
+}
+
+SOCKET_FAST_LOOP = {
+    "plain-server/src/native/sockets.rs": [
+        ("""    let mut changed = state.db.peer_changes();
+    let result = async {
+        loop {
+            route.check_current(state)?;
+            tokio::select! {""", """    let mut changed = state.db.peer_changes();
+    route.check_current(state)?;
+    let result = async {
+        loop {
+            tokio::select! {"""),
+        ("""                message = socket.next() => match message {
+                    Some(Ok(Message::Binary(bytes))) => {
+                        route.check_current(state)?;
+                        let plain = stream.decode(&bytes, &route.key)""", """                message = socket.next() => match message {
+                    Some(Ok(Message::Binary(bytes))) => {
+                        let plain = stream.decode(&bytes, &route.key)"""),
+    ],
+}
+
 
 def checkout():
     out = subprocess.check_output(
@@ -151,6 +202,15 @@ def main(core):
         sys.exit(str(e))
     shutil.copyfile(os.path.join(HERE, "pace.rs"), os.path.join(core, *PEERS.split("/"), "pace.rs"))
     print(f"added {PEERS}pace.rs in {core}")
+    for label, optional in [
+        ("subscription heartbeat pacing", SUBSCRIPTION_PACE),
+        ("HTTP and native socket TCP_NODELAY", NODELAY),
+        ("native socket per-packet DB check skip", SOCKET_FAST_LOOP),
+    ]:
+        try:
+            patch(core, optional)
+        except (LookupError, OSError) as e:
+            print(f"::warning::skipped {label} in this build: {e}")
 
 
 if __name__ == "__main__":

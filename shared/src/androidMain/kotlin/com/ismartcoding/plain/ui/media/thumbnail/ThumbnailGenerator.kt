@@ -172,8 +172,14 @@ object ThumbnailGenerator {
     private fun compressThumbnail(bitmap: Bitmap, png: Boolean): ByteArray {
         val stream = ByteArrayOutputStream()
         return try {
-            val format = if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
-            check(bitmap.compress(format, 85, stream)) { "Thumbnail encoding failed" }
+            val format = if (com.ismartcoding.plain.platform.isRPlus()) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+            val quality = if (png) 80 else 75
+            check(bitmap.compress(format, quality, stream)) { "Thumbnail encoding failed" }
             stream.toByteArray()
         } finally { bitmap.recycle() }
     }

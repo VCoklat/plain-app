@@ -172,7 +172,7 @@ class ScreenMirrorPipeline(
     val effectiveResolution: Int
         get() = synchronized(adapter) {
             val full = if (adapter.small) minOf(profile.shortSide, ScreenMirrorAdapter.SMALL_SIDE) else profile.shortSide
-            if (adapter.moving) full * MOVING_SCALE_PERCENT / 100 else full
+            if (adapter.moving && full > ScreenMirrorAdapter.SMALL_SIDE) full * MOVING_SCALE_PERCENT / 100 else full
         }
 
     private fun targetBitrate(): Int = (profile.bitrate * synchronized(adapter) { adapter.bitrateScale }).toInt()
@@ -256,14 +256,18 @@ class ScreenMirrorPipeline(
 
     /** [change] returns true when the encoder has to follow; another size needs another encoder. */
     private fun adjust(reason: String, change: ScreenMirrorAdapter.() -> Boolean) {
-        var before = false to false
-        var after = before
+        var beforeShape = 0 to false
+        var afterShape = beforeShape
+        var moving = false
         val changed = synchronized(adapter) {
-            before = adapter.moving to adapter.small
-            adapter.change().also { after = adapter.moving to adapter.small }
+            beforeShape = effectiveResolution to adapter.small
+            adapter.change().also {
+                afterShape = effectiveResolution to adapter.small
+                moving = adapter.moving
+            }
         }
         if (!changed) return
-        if (before != after) rebuildEncoderAndResize("$reason, moving=${after.first} small=${after.second}")
+        if (beforeShape != afterShape) rebuildEncoderAndResize("$reason, moving=$moving small=${afterShape.second}")
         else videoEncoder?.setBitrate(targetBitrate())
     }
 
@@ -440,10 +444,15 @@ class ScreenMirrorPipeline(
                     if (pendingConfigBroadcast != null) {
                         broadcastConfig()
                         pendingConfigBroadcast = null
-                        return@onEncoded
                     }
                 }
-                val packet = videoStream.packet(pts, isKey, nalu)
+                val packet = videoStream.packet(
+                    timestamp = pts,
+                    key = isKey,
+                    data = nalu,
+                    config = if (isKey) cachedConfig else null,
+                    flagConfig = isKey,
+                )
                 RustHostReports.screenMirrorVideo(packet)
             }
             it.onOverloaded = onOverloaded@{

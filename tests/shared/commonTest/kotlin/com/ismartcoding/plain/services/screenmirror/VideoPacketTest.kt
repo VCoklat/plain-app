@@ -139,4 +139,23 @@ class VideoPacketTest {
         assertTrue(VideoPacket.FLAG_KEY_FRAME.toInt() and VideoPacket.FLAG_AUDIO.toInt() == 0)
         assertTrue(VideoPacket.FLAG_CONFIG.toInt() and VideoPacket.FLAG_AUDIO.toInt() == 0)
     }
+
+    @Test
+    fun `flagConfig marks only keyframes that carry in-band config`() {
+        val stream = VideoPacket.VideoStream()
+        val config = byteArrayOf(0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0x10)
+        val idr = byteArrayOf(0, 0, 0, 1, 0x65, 1)
+        val delta = byteArrayOf(0, 0, 0, 1, 0x41, 2)
+
+        val keyWithConfig = stream.packet(10L, true, idr, config = config, flagConfig = true)
+        assertEquals(VideoPacket.FLAG_KEY_FRAME.toInt() or VideoPacket.FLAG_CONFIG.toInt(), keyWithConfig[1].toInt() and 0xFF)
+        assertTrue(keyWithConfig.copyOfRange(14, keyWithConfig.size).contentEquals(config + idr))
+
+        val keyWithoutConfig = stream.packet(20L, true, idr, config = null, flagConfig = true)
+        assertEquals(VideoPacket.FLAG_KEY_FRAME.toInt(), keyWithoutConfig[1].toInt() and 0xFF)
+
+        val pFrame = stream.packet(30L, false, delta, config = config, flagConfig = true)
+        assertEquals(0, pFrame[1].toInt() and 0xFF)
+        assertTrue(pFrame.copyOfRange(14, pFrame.size).contentEquals(delta))
+    }
 }

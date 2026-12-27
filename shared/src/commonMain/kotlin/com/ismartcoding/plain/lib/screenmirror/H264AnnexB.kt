@@ -104,6 +104,51 @@ object H264AnnexB {
         return out
     }
 
+    /**
+     * Extract Annex-B SPS (NAL type 7) and PPS (NAL type 8) from an Annex-B access unit,
+     * returning `[00 00 00 01][SPS][00 00 00 01][PPS]` or null if either is absent.
+     * Stops scanning once a VCL slice (types 1..5) begins so large IDR payloads are not traversed.
+     */
+    fun extractParameterSets(bytes: ByteArray, size: Int = bytes.size): ByteArray? {
+        if (size < 8 || size > bytes.size) return null
+        var sps: ByteArray? = null
+        var pps: ByteArray? = null
+        var start = -1
+        var zeros = 0
+        fun closeNal(end: Int): Boolean {
+            if (start in 0 until end) {
+                when (bytes[start].toInt() and 0x1F) {
+                    7 -> sps = bytes.copyOfRange(start, end)
+                    8 -> pps = bytes.copyOfRange(start, end)
+                    in 1..5 -> return true
+                }
+            }
+            return false
+        }
+        for (i in 0 until size) {
+            val b = bytes[i].toInt()
+            if (b == 1 && zeros >= 2) {
+                val nalEnd = i - minOf(zeros, 3)
+                if (start < 0) {
+                    if (nalEnd != 0) return null
+                } else if (closeNal(nalEnd)) {
+                    break
+                }
+                start = i + 1
+                if (start < size && (bytes[start].toInt() and 0x1F) in 1..5) break
+                zeros = 0
+            } else {
+                zeros = if (b == 0) zeros + 1 else 0
+            }
+        }
+        if (start in 0 until size && (bytes[start].toInt() and 0x1F) !in 1..5) {
+            closeNal(size)
+        }
+        val foundSps = sps ?: return null
+        val foundPps = pps ?: return null
+        return joinSpsPps(foundSps, foundPps)
+    }
+
     /** Extract codec parameter sets and write length-prefixed access units for native AVC decoders. */
     fun toAvcc(bytes: ByteArray, size: Int, output: ByteArray, parameterSet: (Int, ByteArray) -> Unit): Int {
         require(size in 1..bytes.size)

@@ -45,7 +45,7 @@ internal actual suspend fun readHttpResource(resource: com.ismartcoding.plain.mo
 
 private suspend fun executeHttpRequest(request: Request, tlsCertificateSha256: String?): GraphqlHttpResponse = suspendCancellableCoroutine { continuation ->
     val client = if (tlsCertificateSha256 == null) peerHttpClient else {
-        createPeerResourceHttpClient(com.ismartcoding.plain.models.ManagedResource(request.url.toString(), tlsCertificateSha256))
+        peerResourceHttpClient(com.ismartcoding.plain.models.ManagedResource(request.url.toString(), tlsCertificateSha256))
             .newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
     }
     val call = client.newCall(request)

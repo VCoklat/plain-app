@@ -15,7 +15,7 @@ import java.io.EOFException
 
 @OptIn(UnstableApi::class)
 internal class PeerResourceDataSource(private val resource: ManagedResource) : BaseDataSource(true) {
-    private val client = com.ismartcoding.plain.rust.graphql.createPeerResourceHttpClient(resource)
+    private val client = com.ismartcoding.plain.rust.graphql.peerResourceHttpClient(resource)
     private var call: Call? = null
     private var response: Response? = null
     private var input: InputStream? = null

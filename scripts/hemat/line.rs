@@ -89,6 +89,7 @@ mod system {
         fn getsockopt(socket: i32, level: i32, name: i32, value: *mut u8, size: *mut u32) -> i32;
     }
     const TCP: i32 = 6;
+    const NODELAY: i32 = 1;
     const INFO: i32 = 11;
     const NOTSENT_LOWAT: i32 = 25;
 
@@ -111,7 +112,11 @@ mod system {
         }
 
         pub(super) fn keep_short(self) {
-            // SAFETY: the option is a 32 bit number.
+            let one: u32 = 1;
+            // SAFETY: both options are 32-bit numbers.
+            if unsafe { setsockopt(self.0, TCP, NODELAY, &one, 4) } != 0 {
+                log::warn!("Screen mirror nodelay: {}", std::io::Error::last_os_error());
+            }
             if unsafe { setsockopt(self.0, TCP, NOTSENT_LOWAT, &WAITING_THERE, 4) } != 0 {
                 log::warn!("Screen mirror connection: {}", std::io::Error::last_os_error());
             }
@@ -684,6 +689,7 @@ mod tests {
             assert!(joined("me").is_none());
             let way = found.way().unwrap();
             assert!(way.takes < ms(50) && way.idle && way.arrived.is_some(), "{way:?}");
+            assert!(here.nodelay().unwrap());
             assert_eq!(socket2::SockRef::from(&here).tcp_notsent_lowat().unwrap(), WAITING_THERE);
             assert_ne!(socket2::SockRef::from(&viewer).tcp_notsent_lowat().unwrap(), WAITING_THERE);
         }

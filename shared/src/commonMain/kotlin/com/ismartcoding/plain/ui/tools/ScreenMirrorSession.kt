@@ -9,6 +9,7 @@ import com.ismartcoding.plain.models.ScreenMirrorQuality
 import com.ismartcoding.plain.models.ScreenMirrorState
 import com.ismartcoding.plain.models.ScreenMirrorVideoCodec
 import com.ismartcoding.plain.platform.system.Capability
+import com.ismartcoding.plain.platform.system.PlatformLock
 import com.ismartcoding.plain.lib.screenmirror.H264AnnexB
 import kotlinx.coroutines.channels.BufferOverflow
 import com.ismartcoding.plain.rust.graphql.*
@@ -31,6 +32,72 @@ internal interface MirrorAudio : AutoCloseable {
 
 internal expect fun openMirrorAudio(): MirrorAudio
 
+internal class MirrorControlQueue(private val maxPending: Int = 64) {
+    private val lock = PlatformLock()
+    private val pending = ArrayList<ByteArray>()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    fun offer(bytes: ByteArray): Boolean {
+        val accepted = lock.withLock {
+            if (isSingleTouchMove(bytes) && pending.isNotEmpty()) {
+                val tail = pending.last()
+                if (isSingleTouchMove(tail) && tail[5] == bytes[5]) {
+                    bytes.copyInto(tail, 4, 4, 12)
+                    return@withLock true
+                }
+            }
+            if (pending.size >= maxPending) {
+                val dropIndex = pending.indexOfFirst(::isSingleTouchMove)
+                if (dropIndex < 0) return@withLock false
+                pending.removeAt(dropIndex)
+            }
+            pending.add(if (isSingleTouch(bytes)) bytes.copyOf() else bytes)
+            true
+        }
+        if (accepted) wake.trySend(Unit)
+        return accepted
+    }
+
+    fun pollBatch(): ByteArray? = lock.withLock {
+        if (pending.isEmpty()) return@withLock null
+        val first = pending.removeAt(0)
+        if (!isSingleTouch(first) || pending.isEmpty() || !isSingleTouch(pending[0])) return@withLock first
+        var total = 1
+        while (total < MAX_TOUCH_BATCH && total - 1 < pending.size && isSingleTouch(pending[total - 1])) {
+            total++
+        }
+        val out = ByteArray(4 + total * 8)
+        out[0] = TOUCH_MAGIC
+        out[1] = total.toByte()
+        first.copyInto(out, 4, 4, 12)
+        for (i in 1 until total) {
+            pending.removeAt(0).copyInto(out, 4 + i * 8, 4, 12)
+        }
+        out
+    }
+
+    suspend fun nextBatch(): ByteArray {
+        while (true) {
+            pollBatch()?.let { return it }
+            wake.receive()
+        }
+    }
+
+    fun clear() = lock.withLock { pending.clear() }
+
+    companion object {
+        private const val TOUCH_MAGIC: Byte = 0x54
+        private const val TOUCH_ACTION_MOVE: Byte = 1
+        private const val MAX_TOUCH_BATCH = 16
+
+        private fun isSingleTouch(bytes: ByteArray): Boolean =
+            bytes.size == 12 && bytes[0] == TOUCH_MAGIC && bytes[1] == 1.toByte()
+
+        private fun isSingleTouchMove(bytes: ByteArray): Boolean =
+            isSingleTouch(bytes) && bytes[4] == TOUCH_ACTION_MOVE
+    }
+}
+
 internal class ScreenMirrorSession(
     private val api: GraphqlClient,
     capabilities: Collection<Capability>,
@@ -52,7 +119,7 @@ internal class ScreenMirrorSession(
         private set
     var requestingAudio by mutableStateOf(false)
         private set
-    private val controls = Channel<ByteArray>(Channel.BUFFERED)
+    private val controls = MirrorControlQueue()
     private val config = MutableStateFlow<ByteArray?>(null)
 
     suspend fun watch() {
@@ -94,6 +161,7 @@ internal class ScreenMirrorSession(
         } finally {
             active = false
             controlling = false
+            controls.clear()
             if (owned) withContext(NonCancellable) {
                 check(api.execute(GraphqlRequest<Boolean>("mutation { stopScreenMirror }", field = "stopScreenMirror")))
             }
@@ -153,6 +221,7 @@ internal class ScreenMirrorSession(
         controlling = !controlling && active && api.execute(GraphqlRequest<Boolean>(
             "query { screenMirrorControlEnabled }", field = "screenMirrorControlEnabled",
         ))
+        if (!controlling) controls.clear()
         return controlling
     }
 
@@ -165,7 +234,7 @@ internal class ScreenMirrorSession(
 
     fun send(bytes: ByteArray) {
         if (!active || !controlling) return
-        if (controls.trySend(bytes).isFailure) controls.close(IllegalStateException("Screen controls congested"))
+        controls.offer(bytes)
     }
 
     suspend fun play(peer: String, decoder: VideoDecoder, rendered: () -> Unit) = receiveVideo(peer, null) { pipe ->
@@ -187,7 +256,10 @@ internal class ScreenMirrorSession(
         pipe.readFully(header, 5)
         check(videoFrameSize(header, 1) == 1 && header[4].toInt() == 0)
         launch {
-            for (bytes in controls) pipe.write(byteArrayOf((bytes.size ushr 8).toByte(), bytes.size.toByte()) + bytes)
+            while (isActive) {
+                val bytes = controls.nextBatch()
+                pipe.write(byteArrayOf((bytes.size ushr 8).toByte(), bytes.size.toByte()) + bytes)
+            }
         }
         launch {
             var audio: MirrorAudio? = null
@@ -210,10 +282,26 @@ internal class ScreenMirrorSession(
                 audio?.close()
             }
         }
-        var current: ByteArray? = null
+        var activeConfig: ByteArray? = null
+        var pendingConfig: ByteArray? = null
         var expected: Int? = null
+        var joined = false
         launch(start = CoroutineStart.UNDISPATCHED) {
-            config.collect { if (it != null) requestKeyFrame() }
+            config.collect { next ->
+                if (next == null) return@collect
+                if (next.contentEquals(activeConfig)) {
+                    pendingConfig = null
+                    if (!joined) {
+                        joined = true
+                        requestKeyFrame()
+                    }
+                } else {
+                    pendingConfig = next
+                    expected = null
+                    joined = true
+                    requestKeyFrame()
+                }
+            }
         }
         while (isActive) {
             pipe.readFully(header, header.size)
@@ -226,22 +314,38 @@ internal class ScreenMirrorSession(
                     if (sound) audioPackets.trySend(packet.copyOf(length))
                 }
                 1 -> {
-                    val next = config.value ?: continue
-                    val key = header[6].toInt() and VideoPacket.FLAG_KEY_FRAME.toInt() != 0
+                    val flags = header[6].toInt()
+                    val key = flags and VideoPacket.FLAG_KEY_FRAME.toInt() != 0
+                    val hasConfig = key && (flags and VideoPacket.FLAG_CONFIG.toInt() != 0)
                     val id = H264AnnexB.readUInt32BE(header, 7)
-                    if (!key && (current !== next || expected == null)) continue
-                    if (!key && id != expected) {
-                        expected = null
-                        launch(start = CoroutineStart.UNDISPATCHED) { requestKeyFrame() }
+                    if (!key) {
+                        if (activeConfig == null || pendingConfig != null || expected == null) continue
+                        if (id != expected) {
+                            expected = null
+                            launch(start = CoroutineStart.UNDISPATCHED) { requestKeyFrame() }
+                            continue
+                        }
+                        expected = id + 1
+                        if (decoder.submit(packet, length)) rendered()
                         continue
                     }
+                    val embedded = if (hasConfig) H264AnnexB.extractParameterSets(packet, length) else null
+                    if (embedded != null) {
+                        activeConfig = embedded
+                        pendingConfig = null
+                        expected = id + 1
+                        if (decoder.submit(packet, length)) rendered()
+                        continue
+                    }
+                    val target = pendingConfig ?: activeConfig ?: continue
                     var size = length
-                    if (key && (current !== next || expected != id)) {
-                        size += next.size
+                    if (pendingConfig != null || expected != id) {
+                        size += target.size
                         require(size <= packet.size)
-                        packet.copyInto(packet, next.size, 0, length)
-                        next.copyInto(packet)
-                        current = next
+                        packet.copyInto(packet, target.size, 0, length)
+                        target.copyInto(packet)
+                        activeConfig = target
+                        pendingConfig = null
                     }
                     expected = id + 1
                     if (decoder.submit(packet, size)) rendered()

@@ -183,4 +183,77 @@ class ScreenMirrorSessionTest {
         assertEquals(listOf(1, 2, 7), frames)
         assertEquals(2, calls.count { it == "requestScreenMirrorKeyFrame" })
     }
+
+    @Test
+    fun controlQueueCoalescesBurstMovesAndBatchesTouchesPreservingOrder() {
+        val queue = MirrorControlQueue(maxPending = 8)
+        assertTrue(queue.offer(touchFrame(0, 3, 0.1f, 0.2f)))
+        for (step in 1..200) {
+            assertTrue(queue.offer(touchFrame(1, 3, step / 200f, 0.5f)))
+        }
+        assertTrue(queue.offer(touchFrame(2, 3, 1f, 0.5f)))
+        val nav = """{"type":"screenMirrorControl","input":{"action":"BACK"}}""".encodeToByteArray()
+        assertTrue(queue.offer(nav))
+        assertTrue(queue.offer(touchFrame(0, 4, 0.25f, 0.75f)))
+
+        val firstBatch = checkNotNull(queue.pollBatch())
+        assertEquals(0x54, firstBatch[0].toInt())
+        assertEquals(3, firstBatch[1].toInt())
+        assertEquals(4 + 3 * 8, firstBatch.size)
+        // Record 0: DOWN (0), Record 1: coalesced final MOVE (1, x=1.0 -> 0xFFFF), Record 2: UP (2)
+        assertEquals(0, firstBatch[4].toInt())
+        assertEquals(1, firstBatch[12].toInt())
+        assertEquals(-1, firstBatch[14].toInt())
+        assertEquals(-1, firstBatch[15].toInt())
+        assertEquals(2, firstBatch[20].toInt())
+
+        assertContentEquals(nav, checkNotNull(queue.pollBatch()))
+        assertContentEquals(touchFrame(0, 4, 0.25f, 0.75f), checkNotNull(queue.pollBatch()))
+        assertNull(queue.pollBatch())
+    }
+
+    @Test
+    fun inBandConfigKeyFrameDecodesImmediatelyAndHandlesResizeWithoutExtraKeyFrameRequest() = runTest {
+        val watcher = launch { session.watch() }
+        running(true)
+        val config1 = byteArrayOf(0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1E, 0, 0, 0, 1, 0x68, 0xCE.toByte(), 0x38, 0x80.toByte())
+        val config2 = byteArrayOf(0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1F, 0, 0, 0, 1, 0x68, 0xCE.toByte(), 0x3C, 0x80.toByte())
+        val idr1 = byteArrayOf(0, 0, 0, 1, 0x65, 11)
+        val p1 = byteArrayOf(0, 0, 0, 1, 0x41, 12)
+        val idr2 = byteArrayOf(0, 0, 0, 1, 0x65, 21)
+        val p2 = byteArrayOf(0, 0, 0, 1, 0x41, 22)
+
+        fun okio.Buffer.writeVideo(flags: Int, id: Int, payload: ByteArray): okio.Buffer {
+            writeInt(1 + 14 + payload.size).writeByte(1).writeByte(0x56).writeByte(flags).writeInt(id).writeLong(id * 33_000L)
+            write(payload)
+            return this
+        }
+
+        val input = okio.Buffer().writeInt(1).writeByte(0)
+            .writeVideo(0x03, 0, config1 + idr1)
+            .writeVideo(0x00, 1, p1)
+            .writeVideo(0x03, 2, config2 + idr2)
+            .writeVideo(0x00, 3, p2)
+
+        val decoded = mutableListOf<Int>()
+        var framesRead = 0
+        val config1B64 = kotlin.io.encoding.Base64.encode(config1)
+        val config2B64 = kotlin.io.encoding.Base64.encode(config2)
+        assertFailsWith<CancellationException> {
+            session.receive(pipe(input) {
+                when (framesRead++) {
+                    3 -> events.trySend(JsonHelper.jsonDecode("""{"data":{"screenMirrorVideoCodec":{"annexB":"$config1B64"}}}"""))
+                    7 -> events.trySend(JsonHelper.jsonDecode("""{"data":{"screenMirrorVideoCodec":{"annexB":"$config2B64"}}}"""))
+                }
+                testScheduler.runCurrent()
+            }, VideoDecoder { bytes, size ->
+                decoded += bytes[size - 1].toInt()
+                true
+            }) {}
+        }
+        watcher.cancelAndJoin()
+        assertEquals(listOf(11, 12, 21, 22), decoded)
+        // Only the initial join announces the viewer once; the mid-stream resize needed zero extra keyframe round-trips.
+        assertEquals(1, calls.count { it == "requestScreenMirrorKeyFrame" })
+    }
 }

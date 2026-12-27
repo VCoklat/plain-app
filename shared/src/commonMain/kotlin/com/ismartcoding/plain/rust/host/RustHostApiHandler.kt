@@ -65,8 +65,15 @@ internal fun CoroutineScope.launchHostRequest(method: String, block: suspend Cor
         block = block,
     )
 
+internal val realtimeHostMethods = setOf(
+    "systemScreenMirrorControls", "systemScreenMirrorResetTouch", "systemScreenMirrorState",
+    "systemRequestScreenMirrorKeyFrame", "systemScreenMirrorLine",
+    "systemCameraControls", "systemSetCameraZoom", "systemSetCameraTorch", "systemRequestCameraKeyFrame",
+)
+
 internal object RustHostApiHandler {
-    private val requests = Channel<String>(32)
+    private val generalRequests = Channel<RustHostRequest>(32)
+    private val realtimeRequests = Channel<RustHostRequest>(64)
 
     fun start(scope: CoroutineScope) {
         scope.launch {
@@ -84,18 +91,17 @@ internal object RustHostApiHandler {
             try {
                 coroutineScope {
                     val exchangeScope = this
+                    launch {
+                        for (request in realtimeRequests) {
+                            replyHostRequest(request, exchangeScope, bleAdvertising)
+                        }
+                    }
                     val capacity = Semaphore(4)
-                    for (text in requests) {
-                        val request = JsonHelper.jsonDecode<RustHostRequest>(text)
+                    for (request in generalRequests) {
                         capacity.acquire()
                         launchHostRequest(request.method) {
                             try {
-                                val reply = try {
-                                    executeHostRequest(request, exchangeScope, bleAdvertising).encodeReply(request.id)
-                                } catch (canceled: CancellationException) { throw canceled }
-                                catch (error: Exception) { encodeHostError(request.id, error) }
-                                val error = RustNativeBindings.hostReply(reply)
-                                check(error.isEmpty()) { error }
+                                replyHostRequest(request, exchangeScope, bleAdvertising)
                             } finally { capacity.release() }
                         }
                     }
@@ -113,10 +119,30 @@ internal object RustHostApiHandler {
         scope.launch {
             readRustStream(
                 next = { RustNativeBindings.hostNext() },
-                consume = { requests.send(it) },
-                closed = { requests.cancel() },
+                consume = { text ->
+                    val request = JsonHelper.jsonDecode<RustHostRequest>(text)
+                    if (request.method in realtimeHostMethods) realtimeRequests.send(request)
+                    else generalRequests.send(request)
+                },
+                closed = {
+                    realtimeRequests.cancel()
+                    generalRequests.cancel()
+                },
             )
         }
+    }
+
+    private suspend fun replyHostRequest(
+        request: RustHostRequest,
+        exchangeScope: CoroutineScope,
+        bleAdvertising: PairingTransport.Connection,
+    ) {
+        val reply = try {
+            executeHostRequest(request, exchangeScope, bleAdvertising).encodeReply(request.id)
+        } catch (canceled: CancellationException) { throw canceled }
+        catch (error: Exception) { encodeHostError(request.id, error) }
+        val error = RustNativeBindings.hostReply(reply)
+        check(error.isEmpty()) { error }
     }
 
     private suspend fun disconnect() {

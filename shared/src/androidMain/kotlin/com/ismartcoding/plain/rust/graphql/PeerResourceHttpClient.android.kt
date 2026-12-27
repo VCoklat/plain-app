@@ -48,6 +48,17 @@ private fun createPeerResourceHttpClient(origin: PinnedOrigin, imageRequests: Bo
 
 private const val MAX_IMAGE_ORIGINS = 8
 private val imageClients = LinkedHashMap<PinnedOrigin, OkHttpClient>(MAX_IMAGE_ORIGINS, 0.75f, true)
+private val resourceClients = LinkedHashMap<PinnedOrigin, OkHttpClient>(MAX_IMAGE_ORIGINS, 0.75f, true)
+
+internal fun peerResourceHttpClient(resource: ManagedResource): OkHttpClient {
+    val origin = resource.pinnedOrigin()
+    return synchronized(resourceClients) {
+        resourceClients.getOrPut(origin) {
+            if (resourceClients.size == MAX_IMAGE_ORIGINS) resourceClients.remove(resourceClients.keys.first())
+            createPeerResourceHttpClient(origin)
+        }
+    }
+}
 
 internal fun peerImageHttpClient(resource: ManagedResource): OkHttpClient {
     val origin = resource.pinnedOrigin()

@@ -38,11 +38,14 @@ object VideoPacket {
             rotation: Int = 0,
             config: ByteArray? = null,
             hevc: Boolean = false,
+            flagConfig: Boolean = false,
         ): ByteArray {
             require(rotation in 0..270 && rotation % 90 == 0)
+            val prefix = if (key) config else null
             val flags = (rotation / 90 shl 3) or (if (key) FLAG_KEY_FRAME.toInt() else 0) or
+                (if (flagConfig && prefix != null) FLAG_CONFIG.toInt() else 0) or
                 (if (hevc) FLAG_HEVC.toInt() else 0)
-            return encode(frameId++, timestamp, flags.toByte(), data, if (key) config else null)
+            return encode(frameId++, timestamp, flags.toByte(), data, prefix)
         }
     }
 

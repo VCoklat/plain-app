@@ -3,7 +3,7 @@ package com.ismartcoding.plain.platform.files
 import com.ismartcoding.plain.models.ManagedResource
 import com.ismartcoding.plain.network.OkHttpClientFactory
 import com.ismartcoding.plain.platform.system.cacheDirPath
-import com.ismartcoding.plain.rust.graphql.createPeerResourceHttpClient
+import com.ismartcoding.plain.rust.graphql.peerResourceHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -30,7 +30,7 @@ internal actual suspend fun downloadHttpFile(
     onProgress: (Long, Long?) -> Unit,
 ): String = withContext(Dispatchers.IO) { coroutineScope {
     val client = if (tlsCertificateSha256 == null) OkHttpClientFactory.createImageLoaderClient()
-        else createPeerResourceHttpClient(ManagedResource(url, tlsCertificateSha256))
+        else peerResourceHttpClient(ManagedResource(url, tlsCertificateSha256))
     val call = client.newCall(Request.Builder().url(url).build())
     val cancellation = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
         try { awaitCancellation() } finally { call.cancel() }
