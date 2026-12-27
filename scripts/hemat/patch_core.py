@@ -12,6 +12,7 @@ Each change names the exact text it replaces. If upstream has moved it, that cha
 qualities the viewer falls back to Data Saver, without the line a slow one lags as in the original app, and
 without the pace the script ends with an error, for the app to be built without it (see .github/workflows/hemat-apk.yml).
 Usage: patch_core.py [plain-core folder]   (default: the one Cargo.lock names, as cargo checked it out)
+       patch_core.py --where               (says which folder that is)
 """
 import json, os, shutil, subprocess, sys
 
@@ -153,6 +154,90 @@ SOCKET_FAST_LOOP = {
                         let plain = stream.decode(&bytes, &route.key)"""),
     ],
 }
+BRIDGE = "plain-rs/src/infrastructure/host/bridge.rs"
+
+# The phone takes 32 requests at a time; one more is refused at once. So a finger that goes up could get lost while
+# thumbnails are made, and stay down over there. These few requests have places of their own.
+CONTROLS = {
+    BRIDGE: [
+        ("pub const REQUEST_CAPACITY: usize = 32;\n", """pub const REQUEST_CAPACITY: usize = 32;
+/// Places for the shared screen alone (PlainApp Hemat).
+const CONTROL_CAPACITY: usize = 16;
+
+fn is_control(method: &str) -> bool {
+    matches!(
+        method,
+        "systemScreenMirrorControls"
+            | "systemScreenMirrorResetTouch"
+            | "systemScreenMirrorLine"
+            | "systemRequestScreenMirrorKeyFrame"
+            // asked before every touch
+            | "systemCapabilities"
+    )
+}
+"""),
+        ("    capacity: Arc<Semaphore>,\n", "    capacity: Arc<Semaphore>,\n    controls: Arc<Semaphore>,\n"),
+        ("            capacity: Arc::new(Semaphore::new(REQUEST_CAPACITY)),\n",
+         "            capacity: Arc::new(Semaphore::new(REQUEST_CAPACITY)),\n            controls: Arc::new(Semaphore::new(CONTROL_CAPACITY)),\n"),
+        ("mpsc::channel(REQUEST_CAPACITY);", "mpsc::channel(REQUEST_CAPACITY + CONTROL_CAPACITY);"),
+        ("""        let permit = match reserved {
+            Some(permit) => permit,
+            None => self
+""", """        let control = is_control(method);
+        let place = control.then(|| self.controls.clone().try_acquire_owned().ok()).flatten();
+        let permit = match reserved.or(place) {
+            Some(permit) => permit,
+            None => self
+"""),
+        ("""                    if sender
+                        .try_send(json!({"id":id,"method":method,"params":params}))
+                        .is_err()
+                    {
+                        state.pending.remove(&id);""", """                    if !control && sender.capacity() <= CONTROL_CAPACITY
+                        || sender
+                            .try_send(json!({"id":id,"method":method,"params":params}))
+                            .is_err()
+                    {
+                        state.pending.remove(&id);"""),
+        ("""#[cfg(test)]
+#[path = "../../../../tests/plain-rs/unit/infrastructure/host/bridge.rs"]
+""", """#[cfg(test)]
+mod control_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_finger_goes_up_though_every_other_place_is_taken() {
+        let host = Arc::new(Host::default());
+        let (generation, mut requests) = host.connect();
+        for _ in 0..REQUEST_CAPACITY {
+            let host = host.clone();
+            tokio::spawn(async move { host.call("thumbnailDecode", json!({})).await });
+        }
+        while host.capacity.available_permits() > 0 {
+            tokio::task::yield_now().await;
+        }
+        assert!(host.call("thumbnailDecode", json!({})).await.is_err());
+        let up = {
+            let host = host.clone();
+            tokio::spawn(async move { host.call("systemScreenMirrorControls", json!({})).await })
+        };
+        let request = loop {
+            let request = requests.recv().await.unwrap();
+            if request["method"] == "systemScreenMirrorControls" {
+                break request;
+            }
+        };
+        host.reply(generation, json!({"id": request["id"], "result": true})).unwrap();
+        assert_eq!(up.await.unwrap(), Ok(json!(true)));
+        assert_eq!(host.controls.available_permits(), CONTROL_CAPACITY);
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../tests/plain-rs/unit/infrastructure/host/bridge.rs"]
+"""),
+    ],
+}
 
 
 def checkout():
@@ -206,6 +291,7 @@ def main(core):
         ("subscription heartbeat pacing", SUBSCRIPTION_PACE),
         ("HTTP and native socket TCP_NODELAY", NODELAY),
         ("native socket per-packet DB check skip", SOCKET_FAST_LOOP),
+        ("places for the shared screen's controls", CONTROLS),
     ]:
         try:
             patch(core, optional)
@@ -214,4 +300,7 @@ def main(core):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--where"]:
+        print(checkout())
+        sys.exit()
     main(sys.argv[1] if len(sys.argv) > 1 else checkout())

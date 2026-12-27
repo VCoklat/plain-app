@@ -6,6 +6,7 @@
 //! - as soon as pictures wait, here or in the network (`Network`), the phone is told what the line carries,
 //!   and its encoder follows;
 //! - a picture that comes too late is left out, with all that build on it, and a new complete one is asked for;
+//! - sound that comes too late is left out as well, so that it stays with the pictures;
 //! - the viewer's fingers do not wait for a picture that is being sent.
 use super::runtime::{self, Channel};
 use crate::server::ServerState;
@@ -172,6 +173,48 @@ fn picture(packet: &[u8]) -> Option<(bool, i64)> {
     })
 }
 
+/// When a piece of sound was taken, in microseconds of sound since its encoder began.
+fn sound(packet: &[u8]) -> Option<i64> {
+    (packet.len() >= 14 && packet[0] == 0x56 && packet[1] & 4 != 0)
+        .then(|| i64::from_be_bytes(packet[6..14].try_into().unwrap()))
+}
+
+/// The sound for a viewer. Its clock counts samples, so it has nothing to do with that of the pictures.
+#[derive(Default)]
+struct Sound {
+    /// The clock of the sound against this one, at its smallest.
+    soonest: Option<i64>,
+    last: i64,
+    /// Since when all of it is late.
+    late: Option<Instant>,
+}
+
+impl Sound {
+    /// Too late to be heard. `here` is the time in microseconds.
+    fn late(&mut self, taken: i64, here: i64, now: Instant) -> bool {
+        // the encoder began anew
+        if taken < self.last {
+            *self = Self::default();
+        }
+        self.last = taken;
+        let took = here - taken;
+        let soonest = self.soonest.map_or(took, |s| s.min(took));
+        self.soonest = Some(soonest);
+        if took - soonest <= LATE.as_micros() as i64 {
+            self.late = None;
+            return false;
+        }
+        // What waits is gone at once when it is left out. If it is late for longer than that, then samples got
+        // lost on the phone and its clock is behind for good.
+        if now.duration_since(*self.late.get_or_insert(now)) < WINDOW {
+            return true;
+        }
+        self.soonest = Some(took);
+        self.late = None;
+        false
+    }
+}
+
 /// What was sent to a viewer, and what the system knows about it.
 struct Network {
     sent: VecDeque<(Instant, usize)>,
@@ -201,6 +244,7 @@ struct Line {
     soonest: Option<i64>,
     last: i64,
     broken: bool,
+    sound: Sound,
     network: Network,
     told: Option<Instant>,
     asked: Option<Instant>,
@@ -327,6 +371,7 @@ impl Line {
             soonest: None,
             last: 0,
             broken: false,
+            sound: Sound::default(),
             network: Network::new(),
             told: None,
             asked: None,
@@ -348,6 +393,10 @@ impl Line {
     }
 
     fn verdict(&mut self, packet: &[u8], now: Instant, way: Option<Way>) -> Verdict {
+        if let Some(taken) = sound(packet) {
+            let here = now.duration_since(self.start).as_micros() as i64;
+            return if self.sound.late(taken, here, now) { Verdict::LeaveOut } else { Verdict::Send };
+        }
         let Some((whole, taken)) = picture(packet) else {
             return Verdict::Send;
         };
@@ -660,6 +709,45 @@ mod tests {
         net.run(2e7, 60.0, |_| 4e6, 90);
         net.run(2e7, 60.0, |_| 7e4, 60);
         assert_eq!(net.run(2e7, 260.0, |_| 7e4, 200), vec![]);
+    }
+
+    fn heard(taken: u64) -> Vec<u8> {
+        let mut p = vec![0x56, 4, 0, 0, 0, 0];
+        p.extend((ms(taken).as_micros() as i64).to_be_bytes());
+        p.resize(134, 7);
+        p
+    }
+
+    #[test]
+    fn late_sound_is_left_out_and_asks_for_nothing() {
+        let mut line = Line::new();
+        let t = line.start;
+        let mut at = |taken, here| line.verdict(&heard(taken), t + ms(here), None);
+        assert_eq!(at(0, 3000), Verdict::Send);
+        assert_eq!(at(20, 3020), Verdict::Send);
+        // the line stood still for two seconds: what waited meanwhile comes all at once
+        for taken in (40..1540).step_by(20) {
+            assert_eq!(at(taken, 5040), Verdict::LeaveOut, "{taken}");
+        }
+        for taken in (1540..2040).step_by(20) {
+            assert_eq!(at(taken, 5040), Verdict::Send, "{taken}");
+        }
+        // the encoder began anew
+        assert_eq!(at(0, 9000), Verdict::Send);
+        assert_eq!(at(20, 9020), Verdict::Send);
+        assert!(!line.broken && line.told.is_none() && line.asked.is_none());
+    }
+
+    #[test]
+    fn sound_whose_clock_fell_behind_is_heard_again() {
+        let mut line = Line::new();
+        let t = line.start;
+        assert_eq!(line.verdict(&heard(0), t + ms(10), None), Verdict::Send);
+        // 700 ms of samples got lost on the phone
+        let sent: Vec<_> = (1..200u64)
+            .map(|i| line.verdict(&heard(i * 20), t + ms(710 + i * 20), None) == Verdict::Send)
+            .collect();
+        assert!(!sent[0] && sent[60..].iter().all(|s| *s), "{sent:?}");
     }
 
     #[test]

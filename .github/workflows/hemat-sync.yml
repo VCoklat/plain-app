@@ -29,6 +29,15 @@ jobs:
           git fetch https://github.com/plainhub/plain-app main
           if git merge-base --is-ancestor FETCH_HEAD HEAD; then
             echo "Already up to date."
+            # A build that failed is tried again, at most three times for the same commit.
+            head=$(git rev-parse HEAD)
+            if [ -n "$(git tag --points-at HEAD 'hemat-v*')" ]; then exit 0; fi
+            open=$(gh run list --workflow hemat-apk.yml --branch main --json status --jq '[.[] | select(.status != "completed")] | length')
+            tried=$(gh run list --workflow hemat-apk.yml --commit "$head" --json conclusion --jq 'length')
+            if [ "$open" = 0 ] && [ "$tried" -lt 3 ]; then
+              echo "::notice::No release of $head yet: building it again."
+              gh workflow run hemat-apk.yml --ref main
+            fi
             exit 0
           fi
           git merge --no-commit --no-ff FETCH_HEAD || true

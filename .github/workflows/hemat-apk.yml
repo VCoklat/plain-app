@@ -7,13 +7,25 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: hemat-apk
+  group: hemat-apk-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
+  # Beside the APKs, not before them: a failure here is shown but holds nothing back.
+  core-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/hemat/prepare_core.sh test
+
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 150
@@ -51,15 +63,13 @@ jobs:
           echo "ANDROID_STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
 
-      # Fewer pings to paired devices while the app is not on the screen. When upstream has moved the
-      # code that this changes, the APKs are built without it.
-      - name: Rest the connections to paired devices
+      # Fewer pings to paired devices, and a shared screen that follows a slow line. When upstream has moved the
+      # code that this changes, or it no longer compiles, the APKs are built without it.
+      - name: Change plain-core
         run: |
-          cargo fetch --locked --manifest-path plain-rs/Cargo.toml
-          if python3 scripts/hemat/patch_core.py; then
+          result=$(scripts/hemat/prepare_core.sh)
+          if [ "$(tail -n1 <<<"$result")" = paced ]; then
             echo "RUSTFLAGS=--cfg hemat_core" >> "$GITHUB_ENV"
-          else
-            echo "::warning::scripts/hemat/patch_core.py no longer fits plain-core: this build pings as often as the original"
           fi
 
       - name: Build APKs
@@ -79,7 +89,9 @@ jobs:
           unzip -l "$apk" | grep -q "lib/x86_64/" || { echo "::warning::no lib/x86_64 in the APK"; exit 1; }
           mv "$apk" "PlainApp-Hemat-$VERSION-x86_64.apk"
 
+      # From another branch this only shows that the app can be built.
       - name: Publish release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
